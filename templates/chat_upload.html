@@ -5,7 +5,6 @@
 <p class="eyebrow">PRIVATE CHAT INSIGHTS</p>
 <h1>WhatsApp conversation report</h1>
   <p class="muted chat-upload-intro">Upload a WhatsApp text export or ZIP. Explore message balance, activity over time, recurring topics, reply patterns, and content insights connected to the conversation statistics.</p>
-{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
 <form class="card compact-form chat-upload-form" method="post" action="/chat/analyze" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf }}">
   <label for="chat_file">WhatsApp export (.txt or .zip, up to 20 MB)</label>
@@ -21,4 +20,59 @@
   {% else %}<p class="chat-ai-unavailable">Counts, charts, and basic keyword topic signals work without AI. Context-based analysis of message content needs an <code>OPENAI_API_KEY</code>.</p>{% endif %}
   <button class="btn">Analyze conversation</button>
 </form>
+
+<section class="saved-predictions" id="saved-predictions">
+  <p class="eyebrow">SAVED MODEL OUTPUT</p>
+  <h2>Saved predictions</h2>
+  <p class="muted">Each upload stores one row in <code>closeness_predictions</code>: the six model features, the rule-based score, and the Random Forest level. Open a row for the full report, or delete it.</p>
+  <section class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>When</th>
+        <th>People</th>
+        <th>Messages</th>
+        <th>Model features (0–1)</th>
+        <th>Rule</th>
+        <th>Random Forest output</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.created_at.strftime('%d %b %Y %H:%M') }}</td>
+        <td>{{ row.my_alias }} · {{ row.other_alias }}</td>
+        <td>{{ row.total_messages }}</td>
+        <td class="prediction-features">
+          <span>Freq {{ '%.2f'|format(row.frequency) }}</span>
+          <span>Consist {{ '%.2f'|format(row.consistency) }}</span>
+          <span>Balance {{ '%.2f'|format(row.balance) }}</span>
+          <span>Reply {{ '%.2f'|format(row.reply) }}</span>
+          <span>Initiative {{ '%.2f'|format(row.initiative) }}</span>
+          <span>Warmth {{ '%.2f'|format(row.warmth) }}</span>
+        </td>
+        <td>{{ row.rule_level }} ({{ row.rule_score }})</td>
+        <td>{% if row.ml_level %}{{ row.ml_level }}{% if row.ml_confidence is not none %} ({{ (row.ml_confidence * 100)|round(0)|int }}% highest class probability){% endif %}{% else %}Model not trained{% endif %}</td>
+        <td>
+          <a href="/reports/{{ row.reading_id }}">Open</a>
+          <form method="post" action="/reports/{{ row.reading_id }}/delete" class="inline-delete" onsubmit="return confirm('Delete this prediction? The linked chat report is deleted too.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <input type="hidden" name="next" value="chat">
+            <button type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="7" class="reports-empty">
+          <b>No predictions yet</b>
+          <span class="muted">Upload a WhatsApp export above to run the closeness model and store a row here.</span>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+</section>
 {% endblock %}

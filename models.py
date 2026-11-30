@@ -10,9 +10,7 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-# =====================================================================
-# USER & KEAMANAN
-# =====================================================================
+# User dan keamanan
 class User(SQLModel, table=True):
     __tablename__ = "users"
 
@@ -66,9 +64,7 @@ class AuditLog(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
-# =====================================================================
-# MASTER DATA
-# =====================================================================
+# Master data
 class Service(SQLModel, table=True):
     """Master harga: chat / tarot / matrix / zodiac."""
     __tablename__ = "services"
@@ -149,9 +145,7 @@ class ChatKeyword(SQLModel, table=True):
     is_active: bool = True
 
 
-# =====================================================================
-# TRANSAKSI
-# =====================================================================
+# Transaksi
 class Order(SQLModel, table=True):
     __tablename__ = "orders"
 

@@ -54,7 +54,9 @@ Folder artwork saat ini dikecualikan dari Git karena PDF sumber hanya mengizinka
 
 ## Analisis chat: level kedekatan dan pola komunikasi
 
-Semua analisis ini **rule-based** (aturan dan kamus kata), bukan model machine learning yang dilatih. Isi pesan hanya diproses selama request; yang disimpan hanya angka dan alias.
+Level kedekatan dihitung dua cara yang ditampilkan berdampingan: skor **rule-based** (`closeness.py`) dan prediksi **Random Forest** yang dilatih dari chat berlabel (`train_closeness.py` → `artifacts/closeness_rf.joblib`, dimuat oleh `closeness_ml.py`). Pola komunikasi tetap berbasis kamus kata. Isi pesan hanya diproses selama request; yang disimpan hanya angka dan alias.
+
+Setiap upload menyimpan satu baris di tabel `closeness_predictions` (enam fitur, skor aturan, label dan confidence Random Forest). Halaman **Chat Analysis** (`/chat`) berisi form upload (Create) dan tabel *Saved predictions* yang menampilkan semua baris itu (Read) serta tombol hapus (Delete). Untuk melatih ulang model: `python train_closeness.py`.
 
 **Level kedekatan** (`closeness.py`): skor 0–100 dari enam komponen berbobot, yaitu frekuensi chat (25), konsistensi (15), keseimbangan pesan (20), kecepatan balas (20), siapa yang memulai chat (10), dan kata hangat (10). Hasilnya dibagi menjadi Distant (0–37), Casual (38–65), Close (66–91), dan Very close (92+). Tiap bulan juga diberi skor sendiri (bulan dengan kurang dari 20 pesan dilewati) untuk menentukan tren naik / stabil / turun, yang disimpan di `chat_sessions.interest_trend`. Aturan lengkapnya tampil di laporan pada panel *How is this score calculated?*. Bobotnya ditentukan manual; batas kategorinya dikalibrasi dengan 20 sampel chat berlabel (lihat `docs/bab-metode.md`).
 

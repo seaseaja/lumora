@@ -70,7 +70,7 @@ def on_startup():
     create_db_and_tables()
 
 
-# ---------- helper ----------
+# Helper
 def render(request: Request, name: str, status_code: int = 200, **ctx):
     ctx["csrf"] = csrf_token(request)
     ctx.setdefault("user", None)
@@ -84,7 +84,7 @@ class NeedLogin(Exception):
 
 @app.exception_handler(NeedLogin)
 def need_login(request: Request, exc: NeedLogin):
-    return RedirectResponse("/login", status_code=303)
+    return RedirectResponse("/login?msg=Log%20in%20or%20create%20an%20account%20to%20use%20this%20page.", status_code=303)
 
 
 def get_user(request: Request, session: Session = Depends(get_session)):
@@ -107,7 +107,7 @@ def require_admin(user=Depends(require_user)):
     return user
 
 
-# ---------- auth ----------
+# Auth
 @app.get("/")
 def index(user=Depends(get_user)):
     return RedirectResponse("/dashboard" if user else "/home", status_code=303)
@@ -115,17 +115,20 @@ def index(user=Depends(get_user)):
 
 @app.get("/home")
 def home_page(request: Request, user=Depends(get_user)):
-    return render(request, "home.html", user=user, model_metrics=load_metrics())
+    return render(request, "home.html", user=user, model_metrics=load_metrics(), public_page=True)
 
 
 @app.get("/contact")
 def contact_page(request: Request, user=Depends(get_user)):
     team = [
-        {"name": "Gwynevere", "nim": "NIM", "role": "Full-Stack Developer & AI Integration", "email": ""},
-        {"name": "Anggota 2", "nim": "NIM", "role": "Frontend & UI Design", "email": ""},
-        {"name": "Anggota 3", "nim": "NIM", "role": "Data Preprocessing & Testing", "email": ""},
+        {"name": "Chelsea Arlyn", "nim": "32240144", "role": "Frontend & Database Developer",
+         "scope": "Page design, Jinja2 templates, CSS, JavaScript, and the PostgreSQL database on Neon (setup and connection)",
+         "email": ""},
+        {"name": "Gwyneth Eunice Widjaja", "nim": "32240119", "role": "Backend & Machine Learning Engineer",
+         "scope": "FastAPI routes, data preprocessing, and training and evaluating the Random Forest model",
+         "email": ""},
     ]
-    return render(request, "contact.html", user=user, team=team)
+    return render(request, "contact.html", user=user, team=team, public_page=True)
 
 
 @app.get("/register")
@@ -230,7 +233,7 @@ def logout(request: Request):
     return RedirectResponse("/login?msg=You have been logged out.", status_code=303)
 
 
-# ---------- dashboard ----------
+# Dashboard
 @app.get("/profile")
 def profile_page(request: Request, user=Depends(require_user)):
     return render(request, "profile.html", user=user, msg=request.query_params.get("msg"), error=None)
@@ -328,7 +331,7 @@ def about_page(request: Request, user=Depends(require_user)):
     return render(request, "about.html", user=user)
 
 
-# ---------- tarot reading ----------
+# Tarot reading
 TAROT_READERS = {
     "intuitive": {"name": "The Intuitive", "style": "imagery-rich, soft, and thoughtful"},
     "grounded": {"name": "The Grounded Guide", "style": "clear, practical, and balanced"},
@@ -689,7 +692,7 @@ def tarot_unlock(request: Request, reading_id: int, user=Depends(require_user), 
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
-# ---------- destiny matrix & zodiac ----------
+# Destiny matrix & zodiac
 FIVE_ELEMENTS = ["Wood", "Fire", "Earth", "Metal", "Water"]
 ZODIAC_TRAITS_ID = {
     "Capricorn": "Disciplined, ambitious, and practical", "Aquarius": "Independent, inventive, and open-minded",
@@ -1065,7 +1068,7 @@ def zodiac_calculate(request: Request, birth_date: str = Form(""), kua_formula: 
     return render(request, "zodiac.html", user=user, result=result, error=None, kua_formula=kua_formula, page_lang="en", birth_date=birth_date)
 
 
-# ---------- orders & local sandbox checkout ----------
+# Orders & local sandbox checkout
 def create_order(session: Session, user: User, service_code: str, reading_id: int | None = None):
     service = session.exec(select(Service).where(Service.code == service_code, Service.is_active == True)).first()
     if not service: raise HTTPException(status_code=503, detail="Layanan belum tersedia")
@@ -1184,7 +1187,7 @@ def sandbox_pay(request: Request, order_id: int, user=Depends(require_user), ses
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
-# ---------- WhatsApp parser & reports ----------
+# WhatsApp parser & reports
 WA_LINE = re.compile(r"^\[?(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}),?\s+(\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\s?[APap][Mm])?)\]?\s*(?:-\s*|\s+)([^:]{1,100}):\s?(.*)$")
 CHAT_EMOTION_TERMS = {
     "excited": ("😂", "😆", "🎉", "wkwk", "haha", "hehe", "lol", "yay", "excited", "seneng", "senang", "seru", "asik", "mantap", "keren", "happy", "amazing"),
@@ -1382,10 +1385,17 @@ def parse_wa_export(raw: str):
     return sorted(messages, key=lambda m:m[0])
 
 
+def saved_predictions(session: Session, user) -> list:
+    return session.exec(
+        select(ClosenessPrediction).where(ClosenessPrediction.user_id == user.id)
+        .order_by(ClosenessPrediction.created_at.desc())
+    ).all()
+
+
 @app.get("/chat")
-def chat_page(request: Request, user=Depends(require_user)):
-    return render(request, "chat_upload.html", user=user, error=None, msg=None,
-                  ai_enabled=bool(configured_ai_key()), page_lang="en")
+def chat_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
+    return render(request, "chat_upload.html", user=user, error=None, msg=request.query_params.get("msg"),
+                  ai_enabled=bool(configured_ai_key()), rows=saved_predictions(session, user), page_lang="en")
 
 
 @app.post("/chat/analyze", dependencies=[Depends(verify_csrf)])
@@ -1394,7 +1404,8 @@ async def chat_analyze(request: Request, chat_file: UploadFile=File(...), my_ali
 
     def fail(message: str):
         return render(request, "chat_upload.html", status_code=400, user=user, error=message,
-                      msg=None, ai_enabled=ai_enabled, my_alias=my_alias, other_alias=other_alias, page_lang="en")
+                      msg=None, ai_enabled=ai_enabled, my_alias=my_alias, other_alias=other_alias,
+                      rows=saved_predictions(session, user), page_lang="en")
 
     if consent != "yes":
         return fail("Please confirm you have permission to analyze this conversation.")
@@ -1567,12 +1578,9 @@ async def chat_analyze(request: Request, chat_file: UploadFile=File(...), my_ali
 
 
 @app.get("/predictions")
-def predictions_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
-    rows = session.exec(
-        select(ClosenessPrediction).where(ClosenessPrediction.user_id == user.id)
-        .order_by(ClosenessPrediction.created_at.desc())
-    ).all()
-    return render(request, "predictions.html", user=user, rows=rows, msg=request.query_params.get("msg"))
+def predictions_page():
+    # Saved predictions now live on the Chat Analysis page; keep old links working.
+    return RedirectResponse("/chat#saved-predictions", status_code=303)
 
 
 @app.get("/reports")
@@ -1582,7 +1590,8 @@ def reports_page(request: Request,user=Depends(require_user),session: Session=De
 
 
 @app.post("/reports/{reading_id}/delete", dependencies=[Depends(verify_csrf)])
-def report_delete(request: Request, reading_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+def report_delete(request: Request, reading_id: int, next_page: str = Form("", alias="next"),
+                  user=Depends(require_user), session: Session = Depends(get_session)):
     reading = session.get(Reading, reading_id)
     if not reading or reading.user_id != user.id:
         raise HTTPException(status_code=404)
@@ -1604,6 +1613,8 @@ def report_delete(request: Request, reading_id: int, user=Depends(require_user),
     session.delete(reading)
     session.commit()
     audit(session, "reading_deleted", detail=f"reading_id={reading_id}", user_id=user.id, request=request)
+    if next_page == "chat":
+        return RedirectResponse("/chat?msg=Prediction%20deleted.#saved-predictions", status_code=303)
     return RedirectResponse("/reports?msg=Report%20deleted.", status_code=303)
 
 
@@ -1705,7 +1716,7 @@ def report_detail(request: Request,reading_id:int,user=Depends(require_user),ses
     return render(request,"report_detail.html",user=user,reading=reading,chat=chat,stats=stats,chat_chart=chat_chart,matrix_data=matrix_data,zodiac_result=zodiac_result,result=zodiac_result,page_lang="en" if reading.type in {"chat", "zodiac", "compatibility", "matrix"} else "id")
 
 
-# ---------- master: services & prices (admin only) ----------
+# Master: services & prices (admin only)
 SERVICE_CODE = re.compile(r"^[a-z][a-z0-9_]{1,19}$")
 
 
@@ -1770,7 +1781,7 @@ def services_delete(request: Request, service_id: int, admin=Depends(require_adm
     return RedirectResponse("/master/services?msg=Service deleted", status_code=303)
 
 
-# ---------- report: sales (admin only) ----------
+# Report: sales (admin only)
 WIB = timedelta(hours=7)  # timestamps are stored in UTC; reports use Indonesian time (WIB)
 
 
@@ -1839,7 +1850,7 @@ def sales_report_csv(start: str = "", end: str = "", status: str = "all",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
-# ---------- master: tarot cards (admin only) ----------
+# Master: tarot cards (admin only)
 @app.get("/master/tarot")
 def tarot_list(
     request: Request,

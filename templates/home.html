@@ -1,137 +1,135 @@
 {% extends "base.html" %}
 {% block title %}Home · Lumora{% endblock %}
 {% block content %}
+{% set m = model_metrics %}
 <section class="home-hero">
-  <p class="eyebrow">WELCOME TO LUMORA</p>
-  <h1>Understand your conversations, reflect on your path</h1>
-  <p class="home-lead">Lumora is a web application that combines rule-based text analysis and AI to help you explore communication patterns in WhatsApp chats, draw reflective tarot readings, calculate your Destiny Matrix, and discover your Zodiac and Chinese Zodiac profile.</p>
+  <p class="eyebrow">WHATSAPP CLOSENESS CLASSIFIER</p>
+  <h1>Upload a WhatsApp chat and see how close the two people are</h1>
+  <p class="home-lead">Lumora reads a two-person WhatsApp export, measures six communication signals, and a trained Random Forest predicts one of four closeness levels: Distant, Casual, Close, or Very close.</p>
   <div class="home-actions">
-    <a class="btn btn-primary" href="/register">Get Started</a>
-    <a class="btn btn-outline-secondary" href="/login">Log In</a>
+    {% if user %}
+    <a class="btn" href="/chat">Analyze a chat</a>
+    {% else %}
+    <a class="btn" href="/register">Create an account to try it</a>
+    <p class="home-login-note">Already registered? <a href="/login">Log in</a></p>
+    {% endif %}
   </div>
 </section>
 
-<section class="home-section">
-  <h2>Purpose</h2>
-  <p>Lumora was built as a final project to demonstrate the integration of AI processing with a full-stack web application. It serves two goals:</p>
+<section class="home-section" aria-labelledby="purpose-title">
+  <h2 id="purpose-title">Purpose of the website</h2>
+  <p>People often wonder how close they really are to someone they chat with every day. Lumora answers that from behaviour in the chat itself, such as how often both people write, how fast they reply, and who starts the conversation, instead of from a guess.</p>
   <ul>
-    <li><strong>Practical:</strong> give users a private, easy way to upload a WhatsApp export and receive a structured communication report covering message balance, reply speed, closeness level, Gottman-based communication patterns, and an optional AI-generated narrative.</li>
-    <li><strong>Academic:</strong> show a working pipeline from raw data preprocessing through rule-based scoring and external AI calls to a database-backed CRUD interface, all inside a single FastAPI application.</li>
+    <li>Turn a raw WhatsApp export into six measurable signals.</li>
+    <li>Predict a closeness level with a machine learning model trained on human-labelled chats.</li>
+    <li>Save each input and prediction to a PostgreSQL database so it can be reviewed or deleted later.</li>
   </ul>
+  <p class="muted">Results are for reflection and entertainment, not a judgement of anyone's feelings.</p>
 </section>
 
-<section class="home-section">
-  <h2>Dataset</h2>
-  <p>The primary dataset consists of <strong>anonymized WhatsApp chat exports</strong> collected from 20 volunteer conversations (with informed consent). Each export is a plain-text file containing timestamped messages from two participants.</p>
-  <table class="table table-sm">
-    <thead><tr><th>Property</th><th>Detail</th></tr></thead>
-    <tbody>
-      <tr><td>Source</td><td>WhatsApp "Export Chat" feature (without media)</td></tr>
-      <tr><td>Sample size</td><td>20 conversations, used for closeness-level calibration</td></tr>
-      <tr><td>Format</td><td>Plain text (.txt) or ZIP containing one .txt, UTF-8 or UTF-16</td></tr>
-      <tr><td>Preprocessing</td><td>Regex parsing of timestamps and senders, date-order detection (DD/MM vs MM/DD), sender frequency filtering to two main participants, media-placeholder detection, 6-hour session-gap rule</td></tr>
-      <tr><td>Privacy</td><td>Raw message text is processed only during the request and never stored. The database keeps statistical counts, aliases, and report JSON only.</td></tr>
-    </tbody>
-  </table>
-  <p>A Google Colab notebook (<code>colab/lumora_dataset_colab.ipynb</code>) provides interactive exploratory data analysis with charts for message balance, conversation intensity, reply rhythm, topic signals, and tone keyword signals across all sample conversations.</p>
-</section>
-
-<section class="home-section">
-  <h2>AI Models</h2>
-
-  <article class="home-model-card">
-    <h3>1. Random Forest closeness classifier (Soal 1)</h3>
-    <p>File: <code>train_closeness.py</code>, saved model: <code>artifacts/closeness_rf.joblib</code>, loader: <code>closeness_ml.py</code></p>
-    <p>The model uses six numeric features: message frequency, consistency, balance, reply speed, conversation initiator, and warm wording. A Random Forest predicts Distant, Casual, Close, or Very close. It handles these bounded numeric features without standardization and exposes feature importance for interpretation.</p>
-    <p>Preprocessing parses WhatsApp exports, keeps the two most active senders, excludes media placeholders from text signals, treats a 6-hour gap as a new conversation, and scales each signal to 0..1. Training reads only human-labelled exports from <code>sampel-chat/</code> and <code>colab/closeness_labels.csv</code>; the script does not create synthetic labels. It reserves 25% for a held-out evaluation where the label counts allow it. Labels with only one example stay in training and cannot be measured in the test set.</p>
-    {% if model_metrics %}
-    <p><strong>Held-out test metrics</strong> (n_test = {{ model_metrics.n_test }}, from {{ model_metrics.n_rows }} human-labelled chats):</p>
-    <table class="table table-sm">
-      <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+<section class="home-section" aria-labelledby="dataset-title">
+  <h2 id="dataset-title">Dataset</h2>
+  <p>The model was trained on {{ m.n_rows if m else 20 }} real WhatsApp conversations exported with the owners' permission. A human reader labelled each chat with one closeness level.</p>
+  <div class="home-table">
+    <table>
       <tbody>
-        <tr><td>Accuracy</td><td>{{ model_metrics.accuracy }}</td></tr>
-        <tr><td>Precision (macro)</td><td>{{ model_metrics.precision_macro }}</td></tr>
-        <tr><td>Recall (macro)</td><td>{{ model_metrics.recall_macro }}</td></tr>
-        <tr><td>F1 (macro)</td><td>{{ model_metrics.f1_macro }}</td></tr>
+        <tr><th scope="row">Source</th><td>WhatsApp "Export chat" (without media), one chat between two people per file</td></tr>
+        <tr><th scope="row">Size</th><td>{{ m.n_rows if m else 20 }} labelled chats{% if m %}: {{ m.n_train }} for training, {{ m.n_test }} for testing{% endif %}</td></tr>
+        <tr><th scope="row">Format</th><td>.txt, or a .zip holding one .txt; UTF-8 or UTF-16</td></tr>
+        {% if m %}<tr><th scope="row">Labels</th><td>{% for label, count in m.label_counts.items() %}{{ label }} {{ count }}{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>{% endif %}
+        <tr><th scope="row">Privacy</th><td>Message text is read only during the request. The database stores numbers and the chart labels, never the conversation.</td></tr>
       </tbody>
     </table>
-    <p>Label counts: {% for label, count in model_metrics.label_counts.items() %}{{ label }} {{ count }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>
-    <p class="muted">{{ model_metrics.evaluation_note }}</p>
-    <p>Confusion matrix (rows = true label, columns = predicted):</p>
-    <table class="table table-sm">
-      <thead>
-        <tr><th></th>{% for name in model_metrics.confusion_matrix.labels %}<th>{{ name }}</th>{% endfor %}</tr>
-      </thead>
+  </div>
+</section>
+
+<section class="home-section" aria-labelledby="model-title">
+  <h2 id="model-title">AI model: Random Forest classifier</h2>
+  <p>A Random Forest is a group of decision trees. Each tree votes for a closeness level and the level with the most votes wins. It suits this data because the six inputs are already on a 0 to 1 scale, it copes with a small dataset, and it reports which inputs mattered most.</p>
+
+  <h3>1. Preprocessing</h3>
+  <ol class="home-steps">
+    <li>Parse each line of the export into date, time, sender, and text. The date order (day/month or month/day) is detected automatically.</li>
+    <li>Keep the two most active senders and drop system lines.</li>
+    <li>Mark media placeholders so they count as messages but not as text.</li>
+    <li>Split the chat into conversations wherever there is a gap of six hours or more.</li>
+    <li>Compute the six features below and scale each one to 0–1.</li>
+  </ol>
+
+  <h3>2. Input features</h3>
+  <div class="home-table">
+    <table>
+      <thead><tr><th>Feature</th><th>What it measures</th>{% if m %}<th>Importance</th>{% endif %}</tr></thead>
       <tbody>
-        {% for row in model_metrics.confusion_matrix.rows %}
+        {% set feature_text = {
+          "frequency": "Messages per active day",
+          "consistency": "Share of days with at least one message",
+          "balance": "Share of messages sent by the quieter person",
+          "reply": "Median reply time (faster scores higher)",
+          "initiative": "How evenly both people start conversations",
+          "warmth": "Share of messages with warm words or laughter"} %}
+        {% for key, text in feature_text.items() %}
         <tr>
-          <th>{{ model_metrics.confusion_matrix.labels[loop.index0] }}</th>
-          {% for cell in row %}<td>{{ cell }}</td>{% endfor %}
+          <th scope="row">{{ key|capitalize }}</th>
+          <td>{{ text }}</td>
+          {% if m %}<td class="home-importance"><span style="--w: {{ (m.feature_importances[key] * 100)|round(1) }}%"></span>{{ '%.3f'|format(m.feature_importances[key]) }}</td>{% endif %}
         </tr>
         {% endfor %}
       </tbody>
     </table>
-    <p>Feature importances:
-      {% for key, value in model_metrics.feature_importances.items() %}
-      {{ key }} {{ value }}{% if not loop.last %}; {% endif %}
-      {% endfor %}
-    </p>
-    {% else %}
-    <p>No trained model artifact is installed yet. After dependencies are installed and the labelled exports are available, run <code>python train_closeness.py</code>; this saves the model and its holdout metrics under <code>artifacts/</code>.</p>
-    {% endif %}
-  </article>
+  </div>
 
-  <article class="home-model-card">
-    <h3>2. Rule-Based Closeness Scoring</h3>
-    <p>File: <code>closeness.py</code></p>
-    <p>A weighted-sum model that scores 0–100 how closely two people communicate, using six signals:</p>
-    <table class="table table-sm">
-      <thead><tr><th>Signal</th><th>Weight</th><th>Measurement</th></tr></thead>
+  <h3>3. Training</h3>
+  <div class="home-table">
+    <table>
       <tbody>
-        <tr><td>Chat frequency</td><td>25</td><td>Messages per active day, scaled 5–60</td></tr>
-        <tr><td>Consistency</td><td>15</td><td>Share of days with at least one message, scaled 5%–70%</td></tr>
-        <tr><td>Message balance</td><td>20</td><td>Share of messages from the quieter person, scaled 15%–45%</td></tr>
-        <tr><td>Reply speed</td><td>20</td><td>Median reply time, scaled 2 min–3 hr (inverted)</td></tr>
-        <tr><td>Who starts chats</td><td>10</td><td>Share of conversations opened by the less frequent starter, scaled 10%–40%</td></tr>
-        <tr><td>Warm wording</td><td>10</td><td>Share of text messages with warm words or laughter, scaled 2%–15%</td></tr>
+        <tr><th scope="row">Algorithm</th><td>scikit-learn <code>RandomForestClassifier</code></td></tr>
+        <tr><th scope="row">Settings</th><td>160 trees, max depth 8, at least 2 samples per leaf, balanced class weights, random state 42</td></tr>
+        <tr><th scope="row">Split</th><td>75% training, 25% held-out test, stratified by label where every label has two or more chats</td></tr>
+        <tr><th scope="row">Output classes</th><td>Distant, Casual, Close, Very close</td></tr>
+        <tr><th scope="row">Script</th><td><code>python train_closeness.py</code></td></tr>
       </tbody>
     </table>
-    <p>The score maps to four levels: Distant (0–37), Casual (38–65), Close (66–91), Very close (92+). Monthly scores are computed separately; a rising/steady/falling trend is derived by comparing the earliest and latest thirds. Thresholds were calibrated using leave-one-out validation on 20 human-labelled sample chats.</p>
-    <p><strong>Evaluation:</strong> <code>colab/validate_closeness.py</code> produces accuracy, Spearman rank correlation, inter-rater agreement (Cohen's kappa), and a confusion matrix comparing predicted levels against human labels.</p>
-  </article>
+  </div>
 
-  <article class="home-model-card">
-    <h3>3. Gottman Communication Pattern Detection</h3>
-    <p>File: <code>patterns.py</code></p>
-    <p>Counts, per person, how many text messages contain phrases from seven keyword categories based on Gottman's research:</p>
-    <ul>
-      <li><strong>Four Horsemen:</strong> criticism, contempt, defensiveness, stonewalling</li>
-      <li><strong>Repair attempts:</strong> apologies and calming phrases</li>
-      <li><strong>Positive and negative wording:</strong> thanks, affection vs. annoyance, disappointment</li>
-    </ul>
-    <p>Matching uses whole-word regex compiled from a configurable keyword dictionary stored in the <code>chat_keywords</code> database table. A category is flagged as "worth noticing" only when it appears in at least 3 messages and at a rate of at least 0.5 per 100 text messages. The positive-to-negative ratio is reported for each participant.</p>
-  </article>
+  <h3>4. Evaluation on the test set</h3>
+  {% if m %}
+  <div class="home-metrics">
+    <div><span>Accuracy</span><b>{{ '%.2f'|format(m.accuracy) }}</b></div>
+    <div><span>Precision (macro)</span><b>{{ '%.2f'|format(m.precision_macro) }}</b></div>
+    <div><span>Recall (macro)</span><b>{{ '%.2f'|format(m.recall_macro) }}</b></div>
+    <div><span>F1 (macro)</span><b>{{ '%.2f'|format(m.f1_macro) }}</b></div>
+  </div>
+  <div class="home-eval">
+    <div class="home-table">
+      <table>
+        <caption>Confusion matrix (rows: true label, columns: predicted)</caption>
+        <thead><tr><th></th>{% for name in m.confusion_matrix.labels %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for row in m.confusion_matrix.rows %}
+          <tr><th scope="row">{{ m.confusion_matrix.labels[loop.index0] }}</th>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="home-table">
+      <table>
+        <caption>Per class</caption>
+        <thead><tr><th></th><th scope="col">Precision</th><th scope="col">Recall</th><th scope="col">F1</th><th scope="col">Test chats</th></tr></thead>
+        <tbody>
+          {% for name, row in m.per_class.items() %}
+          <tr><th scope="row">{{ name }}</th><td>{{ '%.2f'|format(row.precision) }}</td><td>{{ '%.2f'|format(row.recall) }}</td><td>{{ '%.2f'|format(row.f1) }}</td><td>{{ row.support }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p class="muted">The test set holds only {{ m.n_test }} chats, so one wrong prediction moves accuracy by {{ (100 / m.n_test)|round|int }} points. "Very close" has a single example, so it stays in training and cannot be scored. More labelled chats would make these numbers steadier.</p>
+  {% else %}
+  <p>No trained model is installed yet. Run <code>python train_closeness.py</code> to train it and save its test results.</p>
+  {% endif %}
 
-  <article class="home-model-card">
-    <h3>4. AI Narrative Generation (Optional)</h3>
-    <p>When a user opts in, Lumora sends anonymized statistical summaries and a small sample of message excerpts to an external LLM (Gemini or OpenAI-compatible API) to generate a structured narrative covering overview, topic observations, connections between metrics and content, monthly notes, strengths, and cautions.</p>
-    <p>The same AI pipeline powers Tarot spread selection, preview text, full reading interpretation, and follow-up answers. The model is configurable via environment variables (<code>OPENAI_MODEL</code>, <code>OPENAI_BASE_URL</code>).</p>
-  </article>
-</section>
-
-<section class="home-section">
-  <h2>Technology Stack</h2>
-  <table class="table table-sm">
-    <thead><tr><th>Layer</th><th>Technology</th></tr></thead>
-    <tbody>
-      <tr><td>Backend</td><td>Python, FastAPI, Uvicorn</td></tr>
-      <tr><td>Templating</td><td>Jinja2</td></tr>
-      <tr><td>Frontend</td><td>HTML5, CSS3 (custom + Bootstrap 5), vanilla JavaScript</td></tr>
-      <tr><td>Database</td><td>PostgreSQL (Neon) via SQLModel / SQLAlchemy, psycopg2</td></tr>
-      <tr><td>Trained model</td><td>scikit-learn Random Forest (<code>artifacts/closeness_rf.joblib</code>)</td></tr>
-      <tr><td>AI Provider</td><td>Gemini API or OpenAI Responses API (optional narrative, not the Soal 1 model)</td></tr>
-      <tr><td>Deployment</td><td>Vercel (serverless) + Neon (managed PostgreSQL)</td></tr>
-    </tbody>
-  </table>
+  <h3>5. How the website uses the model</h3>
+  <p>The trained model is saved as <code>artifacts/closeness_rf.joblib</code>. When you upload a chat, the website computes the six features, loads the model, and stores the predicted level and its probability in the <code>closeness_predictions</code> table. A rule-based score from the same six features is saved beside it for comparison. Every saved prediction is listed on the Chat Analysis page, where it can be opened or deleted.</p>
 </section>
 {% endblock %}

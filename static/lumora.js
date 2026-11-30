@@ -3,7 +3,7 @@
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-  /* ---------- Active navigation ---------- */
+  /* Active navigation */
   // The link with the longest matching path wins; feature pages (tarot, matrix...) belong to Dashboard.
   const path = location.pathname;
   const links = [...document.querySelectorAll('.sidebar .side-link')];
@@ -12,14 +12,14 @@
     || links.find((link) => link.getAttribute('href') === '/dashboard');
   match?.setAttribute('aria-current', 'page');
 
-  /* ---------- Greeting by local time ---------- */
+  /* Greeting by local time */
   const greeting = document.querySelector('[data-greeting]');
   if (greeting) {
     const h = new Date().getHours();
     greeting.textContent = h < 5 ? 'Still awake? The stars are out.' : h < 11 ? 'Good morning' : h < 15 ? 'Good afternoon' : h < 19 ? 'Good evening' : 'Good night, stargazer';
   }
 
-  /* ---------- Moon phase for today (synodic month from a known new moon) ---------- */
+  /* Moon phase for today (synodic month from a known new moon) */
   const moon = document.querySelector('[data-moon]');
   if (moon) {
     const synodic = 29.530588853;
@@ -45,7 +45,7 @@
       <figcaption><b>${name}</b>${Math.round(lit * 100)}% lit tonight</figcaption>`;
   }
 
-  /* ---------- Constellation canvas ---------- */
+  /* Constellation canvas */
   document.querySelectorAll('[data-sky]').forEach((host) => {
     const canvas = document.createElement('canvas');
     canvas.className = 'sky-canvas';
@@ -118,7 +118,7 @@
     start();
   });
 
-  /* ---------- Feature cards tilt like a card held in the hand ---------- */
+  /* Feature cards tilt like a card held in the hand */
   if (finePointer && !reduceMotion) {
     document.querySelectorAll('.feature-card').forEach((card) => {
       card.addEventListener('pointermove', (e) => {
@@ -136,7 +136,7 @@
     });
   }
 
-  /* ---------- Ripple from the point you pressed ---------- */
+  /* Ripple from the point you pressed */
   document.addEventListener('pointerdown', (e) => {
     const btn = e.target.closest('.btn, .open-btn');
     if (!btn || reduceMotion || btn.disabled) return;
@@ -154,7 +154,7 @@
     ripple.addEventListener('animationend', () => ripple.remove());
   });
 
-  /* ---------- Tarot: sparkle burst when a card turns over ---------- */
+  /* Tarot: sparkle burst when a card turns over */
   const burst = (card) => {
     if (reduceMotion) return;
     card.classList.remove('just-revealed'); void card.offsetWidth; card.classList.add('just-revealed');
@@ -181,7 +181,7 @@
     }).observe(card, { attributes: true, attributeFilter: ['class'] });
   });
 
-  /* ---------- Numbers count up the first time they appear ---------- */
+  /* Numbers count up the first time they appear */
   const counters = [...document.querySelectorAll('.matrix-grid article b, .stats-grid article > b, .price')]
     .filter((el) => /^\s*[\d.,]+\s*$/.test(el.textContent.replace(/^Rp\s?/, '')));
   if (counters.length && !reduceMotion && 'IntersectionObserver' in window) {

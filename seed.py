@@ -12,7 +12,7 @@ from security import hash_password
 
 load_dotenv()
 
-# ---------------------------------------------------------------- services
+# Services
 SERVICES = [
     ("chat", "Chat Analysis", 0),
     ("tarot", "Tarot full reading", 10000),
@@ -20,7 +20,7 @@ SERVICES = [
     ("zodiac", "Zodiac and Shio", 0),
 ]
 
-# ---------------------------------------------------------------- tarot (78 kartu)
+# Tarot (78 kartu)
 # Makna di bawah cuma STARTER biar fitur bisa jalan. Tulis ulang dengan kata-katamu sendiri
 # lewat halaman Master Data > Tarot Cards (jangan copy-paste dari situs lain).
 MAJORS = [
@@ -72,7 +72,7 @@ def build_cards():
     return cards
 
 
-# ---------------------------------------------------------------- arcana (matrix 1..22)
+# Arcana (matrix 1..22)
 ARCANA = [
     (1, "The Magician", "Initiative, skill, manifestation"),
     (2, "The High Priestess", "Intuition, depth, inner knowing"),
@@ -98,7 +98,7 @@ ARCANA = [
     (22, "The Fool", "Freedom, beginnings, trust"),
 ]
 
-# ---------------------------------------------------------------- zodiak
+# Zodiak
 ZODIACS = [
     ("Capricorn", 12, 22, 1, 19, "Earth", "Disciplined, ambitious, practical"),
     ("Aquarius", 1, 20, 2, 18, "Air", "Independent, inventive, detached"),
@@ -114,7 +114,7 @@ ZODIACS = [
     ("Sagittarius", 11, 22, 12, 21, "Fire", "Adventurous, honest, restless"),
 ]
 
-# ---------------------------------------------------------------- shio (urutan siklus, 0 = Tikus)
+# Shio (urutan siklus, 0 = Tikus)
 SHIOS = [
     (0, "Rat", "Quick-witted, resourceful"), (1, "Ox", "Reliable, hardworking"),
     (2, "Tiger", "Brave, competitive"), (3, "Rabbit", "Gentle, diplomatic"),
@@ -126,7 +126,7 @@ SHIOS = [
 
 # Tanggal Imlek 1900-2050 ada di lunar_new_year.py supaya app dan seed memakai tabel yang sama.
 
-# ---------------------------------------------------------------- kamus chat
+# Kamus chat
 # Kamus pola komunikasi (Gottman) ada di patterns.py supaya app dan seed memakai daftar yang sama.
 KEYWORDS = [(cat, kws, src, w) for cat, (kws, src, w) in DEFAULT_KEYWORDS.items()] + [
     ("excited", "wkwk,haha,yeay,wah,asik,gas,seru", "Heuristik excited", 1),
