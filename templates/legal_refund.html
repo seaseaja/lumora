@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Refund Policy · Lumora{% endblock %}
+{% block content %}
+<article class="card legal-page">
+  {% include "legal_draft_notice.html" %}
+  <h1>Refund Policy</h1>
+  <p class="muted">Last updated: [DATE]</p>
+
+  <p>Lumora sells digital products that are delivered immediately after payment. Because of that, payments are generally final once the product has been unlocked. We do give refunds in these cases:</p>
+
+  <h2>When you get a refund</h2>
+  <ul>
+    <li><b>Paid but not unlocked:</b> Midtrans confirmed your payment but the product was not unlocked on your account, and we cannot fix it within [2 x 24 hours].</li>
+    <li><b>Charged twice:</b> you paid more than once for the same order.</li>
+    <li><b>Technical failure:</b> a paid reading could not be generated because of an error on our side, and generating it again did not work.</li>
+    <li><b>Discontinued feature:</b> we discontinue a paid feature you bought (see the Terms of Service).</li>
+  </ul>
+  <p>Disliking the content of a reading, or a different result than you hoped for, is not a reason for a refund, because readings are for reflection and entertainment.</p>
+
+  <h2>How to ask</h2>
+  <p>Email <b>[SUPPORT EMAIL]</b> within <b>[7] days</b> of the payment with your account email, the order code (starts with "ORD-", shown on the Orders page), and what went wrong. We reply within [3] working days.</p>
+
+  <h2>How refunds are paid</h2>
+  <p>Approved refunds go back through Midtrans to the original payment method where it supports refunds. For methods that do not (for example some QRIS e-wallets or bank transfers), we transfer the amount to an account in your name that you give us. Refunds normally arrive within [14] working days, depending on the payment provider. When a refund is made, access to the related product may be removed.</p>
+
+  <h2>Chargebacks</h2>
+  <p>Please contact us before disputing a payment with your bank or e-wallet. We usually resolve problems faster that way.</p>
+</article>
+{% endblock %}

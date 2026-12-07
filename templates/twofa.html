@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Two-factor authentication · Lumora{% endblock %}
+{% block content %}
+<div class="container-fluid px-0 profile-page">
+  <p class="eyebrow">YOUR ACCOUNT</p>
+  <h1>Two-factor authentication</h1>
+  {% if user.totp_enabled %}
+    <div class="card profile-card">
+      <p><b>Two-factor authentication is on.</b> After your password, you will be asked for a code from your authenticator app.</p>
+      {% if user.role == 'admin' %}
+        <p class="muted small">Admin accounts must keep two-factor authentication on.</p>
+      {% else %}
+        <form method="post" action="/profile/2fa/disable">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <h2 class="h6 mt-3">Turn it off</h2>
+          <div class="row g-3">
+            <div class="col-12 col-md-6"><label class="form-label" for="off_pw">Current password</label><input class="form-control" id="off_pw" name="current_password" type="password" autocomplete="current-password" required></div>
+            <div class="col-12 col-md-6"><label class="form-label" for="off_code">Code from your app</label><input class="form-control" id="off_code" name="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" required></div>
+          </div>
+          <div class="mt-3"><button class="btn btn-ghost" type="submit">Turn off two-factor authentication</button></div>
+        </form>
+      {% endif %}
+    </div>
+  {% else %}
+    <div class="card profile-card">
+      <p class="muted">Add a second step to your login with an authenticator app such as Google Authenticator, Microsoft Authenticator, or Authy.</p>
+      <ol>
+        <li>In your authenticator app, choose <b>Add account</b> → <b>Enter a setup key</b>.</li>
+        <li>Account name: <b>Lumora</b>. Key: <code class="user-select-all">{{ secret_groups }}</code> (time-based).</li>
+        <li>Enter the 6-digit code the app shows, together with your current password.</li>
+      </ol>
+      <p class="small muted">On a phone, you can also <a href="{{ otpauth }}">open this setup link</a> directly in your authenticator app. Keep this key private: anyone who has it can create your codes.</p>
+      <form method="post" action="/profile/2fa/enable">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <div class="row g-3">
+          <div class="col-12 col-md-6"><label class="form-label" for="on_pw">Current password</label><input class="form-control" id="on_pw" name="current_password" type="password" autocomplete="current-password" required></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="on_code">6-digit code</label><input class="form-control" id="on_code" name="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" required></div>
+        </div>
+        <div class="mt-3"><button class="btn" type="submit">Turn on two-factor authentication</button></div>
+      </form>
+    </div>
+  {% endif %}
+  <p class="mt-3"><a href="/profile">Back to profile</a></p>
+</div>
+{% endblock %}
