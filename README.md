@@ -28,6 +28,15 @@ Skema database sudah didefinisikan di `models.py` dan tabel dibuat otomatis saat
 
    `seed.py` membuat akun admin awal serta data demo. Startup aplikasi membuat tabel jika belum ada. Bila database sebelumnya berisi tabel dari versi lama, jalankan `python migrate.py` sekali untuk menambah kolom versi baru. Jangan jalankan migrasi terhadap database yang belum kamu pilih dengan sengaja.
 
+## Verifikasi email, pembayaran, dan akses premium
+
+- **Verifikasi email** (Resend): akun baru tidak bisa login sebelum link verifikasi dibuka. Isi `RESEND_API_KEY` dan `EMAIL_FROM`. Tanpa keduanya, mode lokal (`COOKIE_SECURE=false`) menulis link ke log server; di production pendaftaran tetap berjalan tetapi email gagal terkirim dan tercatat di log.
+- **Midtrans Snap**: isi `MIDTRANS_SERVER_KEY` (sandbox: `SB-Mid-server-...`) dan `MIDTRANS_IS_PRODUCTION=false`. Di dashboard Midtrans set *Payment Notification URL* ke `<APP_BASE_URL>/payments/midtrans/notification`. Saat menjalankan di localhost, Midtrans tidak bisa mengirim webhook; pakai tombol **Saya sudah bayar, cek status** di halaman checkout (server menanyakan status ke Midtrans).
+- **Produk**: `chat` = akses Chat Analysis permanen per akun (tabel `entitlements`), `tarot` = per reading (`readings.order_id`), `matrix` = per reading. Harga diatur di **Master → Services**; harga 0 berarti produk tidak bisa dibeli.
+- **Simulator**: `PAYMENT_SANDBOX_SIMULATOR=true` hanya untuk demo lokal dan otomatis mati saat `COOKIE_SECURE=true`.
+- **Database dev**: jangan uji dengan `.env` yang menunjuk ke Neon production. Buat branch Neon `dev`, simpan URL-nya di `.env.development`, lalu jalankan dengan `$env:LUMORA_ENV_FILE=".env.development"`.
+- **Test keamanan** (SQLite sementara, Midtrans/email di-mock): `python -m unittest tests.test_security_payments -v` (butuh `httpx` dari `requirements-dev.txt`).
+
 ## AI untuk Tarot
 
 Tarot dapat memakai OpenAI Responses API untuk memilih spread, membuat preview dan interpretasi setelah checkout, serta menjawab follow-up dalam konteks reading yang sama.
@@ -74,13 +83,24 @@ python -m unittest discover tests
 
 Production: https://lumora-mu-ruddy.vercel.app
 
-- Deploy ulang: `vercel deploy --prod` dari folder ini (project sudah di-link).
-- Environment variable di Vercel (Production): `DATABASE_URL`, `SECRET_KEY` (beda dengan lokal), `COOKIE_SECURE=true`, `GEMINI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`. Ubah lewat `vercel env` atau dashboard.
+- Environment variable di Vercel (Production):
+  - Wajib: `DATABASE_URL`, `SECRET_KEY` (beda dengan lokal), `COOKIE_SECURE=true`, `APP_BASE_URL=https://lumora-mu-ruddy.vercel.app`
+  - Email: `RESEND_API_KEY`, `EMAIL_FROM` (domain yang sudah diverifikasi di Resend), `ALERT_EMAIL` (penerima alert keamanan)
+  - Pembayaran: `MIDTRANS_SERVER_KEY` (production), `MIDTRANS_IS_PRODUCTION=true`. Notification URL di dashboard Midtrans: `https://lumora-mu-ruddy.vercel.app/payments/midtrans/notification`
+  - Lainnya: `CRON_SECRET` (pembersihan data harian lewat Vercel Cron), `TOTP_ENCRYPTION_KEY` (opsional), `GEMINI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`
 - Skema/seed tidak dijalankan otomatis di Vercel. Setelah mengubah model, jalankan `python migrate.py` (dan `python seed.py` bila perlu) dari komputer lokal dengan `.env` yang menunjuk ke Neon.
 - `.vercelignore` mengecualikan `venv`, `.env*`, dan gambar tarot (lisensi pribadi).
 - Avatar disimpan di tabel `user_avatars` (Vercel tidak punya disk permanen).
-- Batas body request Vercel 4,5 MB, jadi upload chat WhatsApp di production maksimal ~4,5 MB (kirim .zip agar lebih kecil).
-- Checkout tetap simulasi demo.
+- Batas body request Vercel 4,5 MB, jadi upload chat dibatasi 4 MB (kirim .zip agar lebih kecil).
+- Akun admin wajib 2FA. Kalau HP admin hilang: `UPDATE users SET totp_enabled=false, totp_secret=NULL WHERE email='...';` di Neon SQL Editor (branch production), lalu setup ulang.
+
+### Checklist rilis
+
+1. Kerjakan di branch fitur, buka PR ke `main`. CI (tes + `pip-audit`) harus hijau.
+2. Uji di Neon branch `dev` (`.\dev.ps1 migrate`, `.\dev.ps1 run`) dengan Midtrans **sandbox**.
+3. Kalau ada perubahan skema: jalankan `python migrate.py` ke **production** dulu.
+4. Baru merge ke `main` / `vercel deploy --prod`. Urutan ini penting: kode baru di atas skema lama membuat login error.
+5. Cek `/login` dan satu transaksi kecil setelah deploy.
 
 ## Deploy alternatif: Render + Neon
 

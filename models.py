@@ -24,8 +24,9 @@ class User(SQLModel, table=True):
     is_active: bool = True
     failed_logins: int = 0
     locked_until: Optional[NaiveDatetime] = None
-    totp_secret: Optional[str] = Field(default=None, max_length=64)  # 2FA (opsional)
+    totp_secret: Optional[str] = Field(default=None, max_length=255)  # 2FA, terenkripsi (security.seal_totp_secret)
     totp_enabled: bool = False
+    email_verified_at: Optional[NaiveDatetime] = None  # None = belum terverifikasi, login ditolak
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
@@ -51,6 +52,29 @@ class LoginSession(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     last_seen_at: NaiveDatetime = Field(default_factory=utcnow)
     revoked: bool = False
+
+
+class EmailToken(SQLModel, table=True):
+    """Link verifikasi email sekali pakai. Yang disimpan hanya hash token."""
+    __tablename__ = "email_tokens"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    purpose: str = Field(max_length=20)  # verify / change_email
+    email: str = Field(max_length=150)  # alamat yang dibuktikan oleh token ini
+    token_hash: str = Field(max_length=64, unique=True)
+    expires_at: NaiveDatetime
+    used_at: Optional[NaiveDatetime] = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class RateLimit(SQLModel, table=True):
+    """Penghitung fixed-window di database (Vercel serverless tidak punya memori bersama)."""
+    __tablename__ = "rate_limits"
+
+    key: str = Field(primary_key=True, max_length=160)
+    window_start: NaiveDatetime = Field(default_factory=utcnow)
+    count: int = 0
 
 
 class AuditLog(SQLModel, table=True):
@@ -172,6 +196,7 @@ class Payment(SQLModel, table=True):
     amount: int
     status: str = Field(default="pending", max_length=12)  # pending/settlement/expire/deny/cancel
     signature_valid: bool = False
+    redirect_url: Optional[str] = Field(default=None, max_length=300)  # Snap payment page untuk order ini
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     settled_at: Optional[NaiveDatetime] = None
 
@@ -185,6 +210,18 @@ class WebhookEvent(SQLModel, table=True):
     order_code: Optional[str] = Field(default=None, max_length=20)
     status: str = Field(default="", max_length=20)
     received_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class Entitlement(SQLModel, table=True):
+    """Akses premium permanen per akun per produk (mis. chat). Hanya dibuat oleh backend setelah order paid."""
+    __tablename__ = "entitlements"
+    __table_args__ = (UniqueConstraint("user_id", "product"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    product: str = Field(max_length=20)  # kode service, mis. "chat"
+    order_id: int = Field(foreign_key="orders.id", unique=True)
+    granted_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class Reading(SQLModel, table=True):
