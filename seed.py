@@ -3,19 +3,19 @@ import os
 from dotenv import load_dotenv
 from sqlmodel import Session, select
 
-from database import create_db_and_tables, engine
+from database import ENV_FILE, create_db_and_tables, engine
 from lunar_new_year import IMLEK_DATES
-from models import (Arcana, ChatKeyword, ImlekDate, Service, ShioAnimal, TarotCard,
+from models import (utcnow, Arcana, ChatKeyword, ImlekDate, Service, ShioAnimal, TarotCard,
                     User, ZodiacSign)
 from patterns import DEFAULT_KEYWORDS, PREVIOUS_DEFAULTS
 from security import hash_password
 
-load_dotenv()
+load_dotenv(ENV_FILE)  # same file as database.py (.env, or LUMORA_ENV_FILE such as .env.development)
 
 # Services
 SERVICES = [
-    ("chat", "Chat Analysis", 0),
-    ("tarot", "Tarot full reading", 10000),
+    ("chat", "Chat Analysis (akses penuh)", 10000),
+    ("tarot", "Personalized Tarot reading", 5000),
     ("matrix", "Destiny Matrix full reading", 10000),
     ("zodiac", "Zodiac and Shio", 0),
 ]
@@ -140,7 +140,8 @@ def main():
         raise SystemExit("Isi ADMIN_EMAIL dan ADMIN_PASSWORD di file .env dulu")
     with Session(engine) as s:
         if not s.exec(select(User).where(User.email == email.lower())).first():
-            s.add(User(name="Admin", email=email.lower(), password_hash=hash_password(pw), role="admin"))
+            s.add(User(name="Admin", email=email.lower(), password_hash=hash_password(pw), role="admin",
+                       email_verified_at=utcnow()))
 
         for code, name, price in SERVICES:
             if not s.exec(select(Service).where(Service.code == code)).first():

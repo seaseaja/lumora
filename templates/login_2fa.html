@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Two-factor check{% endblock %}
+{% block content %}
+<div class="auth card">
+  <h1>Enter your code</h1>
+  <p class="muted">Open your authenticator app and enter the 6-digit code for Lumora.</p>
+  <form method="post" action="/login/2fa">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label for="code">6-digit code</label>
+    <input type="text" id="code" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" autofocus required>
+    <button class="btn" type="submit">Verify</button>
+  </form>
+  <p class="muted small">Lost your phone? Contact the site owner to reset two-factor authentication.</p>
+  <p class="muted"><a href="/login">Back to log in</a></p>
+</div>
+{% endblock %}
