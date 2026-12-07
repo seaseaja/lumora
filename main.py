@@ -1649,7 +1649,7 @@ def create_order(session: Session, user: User, service_code: str, reading_id: in
         # Belum ada server key Midtrans: jangan buat order yang pasti gagal dibayar.
         raise OrderNotPossible(back, "Payments are not open yet. Your reading is saved; please check back soon.")
     if rate_limited(session, f"order:user:{user.id}", 10, 3600):
-        raise OrderNotPossible(back, "Too many orders in the last hour. Please try again later.")
+        raise OrderNotPossible(back, "Checkout is not available right now. Please try again in a little while.")
     service = session.exec(select(Service).where(Service.code == service_code, Service.is_active == True)).first()  # noqa: E712
     if not service or service.price <= 0:
         raise HTTPException(status_code=503, detail="Layanan belum tersedia")
