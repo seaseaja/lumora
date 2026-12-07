@@ -1,7 +1,11 @@
+import base64
 import hashlib
+import hmac
 import os
 import re
 import secrets
+import struct
+import time
 from datetime import timedelta
 
 import bcrypt
@@ -169,3 +173,41 @@ def consume_email_token(session: Session, token: str, purposes: set[str]) -> Ema
     row.used_at = utcnow()
     session.add(row)
     return row
+
+
+# TOTP (RFC 6238): kode 6 digit dari aplikasi authenticator, langkah 30 detik, HMAC-SHA1.
+TOTP_STEP = 30
+
+
+def new_totp_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+
+
+def _hotp(secret: str, counter: int) -> str:
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code:06d}"
+
+
+def totp_code(secret: str, at: float | None = None) -> str:
+    return _hotp(secret, int((time.time() if at is None else at) // TOTP_STEP))
+
+
+def verify_totp(session: Session, user_id: int, secret: str, code: str) -> bool:
+    """Terima kode langkah sekarang ±1 (selisih jam HP). Kode yang sudah dipakai tidak bisa dipakai ulang."""
+    code = re.sub(r"\s", "", code or "")
+    if not secret or not re.fullmatch(r"\d{6}", code):
+        return False
+    now = int(time.time() // TOTP_STEP)
+    for step in (now - 1, now, now + 1):
+        if hmac.compare_digest(_hotp(secret, step), code):
+            # Catat langkah yang terpakai; kalau sudah pernah tercatat berarti replay.
+            return not rate_limited(session, f"totp-used:{user_id}:{step}", 1, TOTP_STEP * 4)
+    return False
+
+
+def totp_uri(secret: str, email: str) -> str:
+    from urllib.parse import quote
+    return f"otpauth://totp/Lumora:{quote(email)}?secret={secret}&issuer=Lumora&digits=6&period={TOTP_STEP}"

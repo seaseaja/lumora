@@ -44,7 +44,7 @@ engine = database.engine
 create_db_and_tables = database.create_db_and_tables
 from models import (Arcana, EmailToken, Entitlement, LoginSession, Order, Payment, RateLimit, Reading, Service, TarotCard, User,  # noqa: E402
                     WebhookEvent, ZodiacSign, utcnow)
-from security import hash_password, issue_email_token, verify_password  # noqa: E402
+from security import hash_password, issue_email_token, totp_code, verify_password, verify_totp  # noqa: E402
 
 SERVER_KEY = os.environ["MIDTRANS_SERVER_KEY"]
 PASSWORD = "correct horse battery"
@@ -73,6 +73,9 @@ def fake_reset_email(to, name, link):
 
 def token_of(link):
     return re.search(r"token=([^&]+)", link).group(1)
+
+
+TOTP_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # RFC 6238 test key "12345678901234567890"
 
 
 def signed(order_code, status_code, gross_amount, **extra):
@@ -137,6 +140,24 @@ class Base(unittest.TestCase):
         client, r = self.login(email)
         self.assertEqual(r.status_code, 303, r.text[:300])
         return client
+
+    def logged_in_2fa(self, email, at=None):
+        client, r = self.login(email)
+        self.assertEqual(r.headers.get("location"), "/login/2fa")
+        token = csrf_of(client, "/login/2fa")
+        r = client.post("/login/2fa", data={"code": totp_code(TOTP_SECRET, at), "csrf_token": token},
+                        follow_redirects=False)
+        self.assertEqual(r.headers.get("location"), "/dashboard", r.text[:300])
+        return client
+
+    def make_2fa_user(self, email, role="user"):
+        uid = self.make_user(email)
+        with Session(engine) as s:
+            user = s.get(User, uid)
+            user.role, user.totp_secret, user.totp_enabled = role, TOTP_SECRET, True
+            s.add(user)
+            s.commit()
+        return uid
 
     def order(self, order_id):
         with Session(engine) as s:
@@ -524,13 +545,13 @@ class SalesCsv(Base):
         with Session(engine) as s:
             user = s.get(User, uid)
             user.name = '=HYPERLINK("http://evil.example","x")'
-            admin = User(name="Admin", email="csv-admin@example.com", role="admin",
-                         password_hash=user.password_hash, email_verified_at=utcnow())
+            admin = User(name="Admin", email="csv-admin@example.com", role="admin", totp_enabled=True,
+                         totp_secret=TOTP_SECRET, password_hash=user.password_hash, email_verified_at=utcnow())
             s.add_all([user, admin])
             service = s.exec(select(Service).where(Service.code == "chat")).first()
             s.add(Order(user_id=uid, service_id=service.id, amount=10000, status="paid", order_code="LMR-CSV-1"))
             s.commit()
-        client = self.logged_in("csv-admin@example.com")
+        client = self.logged_in_2fa("csv-admin@example.com")
         body = client.get("/admin/sales.csv").text
         self.assertIn("'=HYPERLINK", body)
         self.assertNotIn(',=HYPERLINK', body)
@@ -548,3 +569,81 @@ class ProductionUrls(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TwoFactor(Base):
+    def test_rfc6238_vector(self):
+        self.assertEqual(totp_code(TOTP_SECRET, 59), "287082")
+        self.assertEqual(totp_code(TOTP_SECRET, 1111111109), "081804")
+
+    def test_password_alone_does_not_log_in(self):
+        self.make_2fa_user("tfa-login@example.com")
+        client, r = self.login("tfa-login@example.com")
+        self.assertEqual(r.headers.get("location"), "/login/2fa")
+        self.assertEqual(client.get("/dashboard", follow_redirects=False).status_code, 303)
+        r = client.post("/login/2fa", data={"code": "000000", "csrf_token": csrf_of(client, "/login/2fa")})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(client.get("/dashboard", follow_redirects=False).status_code, 303)
+
+    def test_code_cannot_be_replayed(self):
+        uid = self.make_2fa_user("tfa-replay@example.com")
+        code = totp_code(TOTP_SECRET)
+        with Session(engine) as s:
+            self.assertTrue(verify_totp(s, uid, TOTP_SECRET, code))
+            self.assertFalse(verify_totp(s, uid, TOTP_SECRET, code))
+
+    def test_wrong_codes_are_rate_limited(self):
+        self.make_2fa_user("tfa-brute@example.com")
+        client, _ = self.login("tfa-brute@example.com")
+        for _ in range(5):
+            client.post("/login/2fa", data={"code": "000000", "csrf_token": csrf_of(client, "/login/2fa")})
+        r = client.post("/login/2fa", data={"code": totp_code(TOTP_SECRET), "csrf_token": csrf_of(client, "/login")},
+                        follow_redirects=False)
+        self.assertTrue(r.headers.get("location", "").startswith("/login?"))
+        self.assertEqual(client.get("/dashboard", follow_redirects=False).status_code, 303)
+
+    def test_pending_login_expires(self):
+        self.make_2fa_user("tfa-expire@example.com")
+        client, _ = self.login("tfa-expire@example.com")
+        token = csrf_of(client, "/login/2fa")
+        with mock.patch.object(main.time, "time", return_value=main.time.time() + main.MFA_PENDING_SECONDS + 5):
+            r = client.post("/login/2fa", data={"code": totp_code(TOTP_SECRET), "csrf_token": token},
+                            follow_redirects=False)
+        self.assertTrue(r.headers.get("location", "").startswith("/login?"))
+
+    def test_admin_without_2fa_is_sent_to_setup(self):
+        uid = self.make_user("tfa-admin-new@example.com")
+        with Session(engine) as s:
+            user = s.get(User, uid)
+            user.role = "admin"
+            s.add(user)
+            s.commit()
+        client = self.logged_in("tfa-admin-new@example.com")
+        r = client.get("/admin/sales", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertTrue(r.headers["location"].startswith("/profile/2fa"))
+
+    def test_enable_flow_requires_password_and_valid_code(self):
+        uid = self.make_user("tfa-enable@example.com")
+        client = self.logged_in("tfa-enable@example.com")
+        page = client.get("/profile/2fa").text
+        with Session(engine) as s:
+            secret = s.get(User, uid).totp_secret
+        self.assertIn(" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)), page)
+        token = csrf_of(client, "/profile/2fa")
+        r = client.post("/profile/2fa/enable", data={"current_password": "wrong", "code": totp_code(secret),
+                                                      "csrf_token": token})
+        self.assertEqual(r.status_code, 400)
+        r = client.post("/profile/2fa/enable", data={"current_password": PASSWORD, "code": totp_code(secret),
+                                                      "csrf_token": token}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        with Session(engine) as s:
+            self.assertTrue(s.get(User, uid).totp_enabled)
+
+    def test_admin_cannot_disable_2fa(self):
+        self.make_2fa_user("tfa-admin@example.com", role="admin")
+        client = self.logged_in_2fa("tfa-admin@example.com", at=main.time.time() + 30)  # langkah berikutnya, belum dipakai
+        self.assertEqual(client.get("/admin/sales").status_code, 200)
+        r = client.post("/profile/2fa/disable", data={"current_password": PASSWORD, "code": "123456",
+                                                       "csrf_token": csrf_of(client, "/profile/2fa")})
+        self.assertEqual(r.status_code, 403)

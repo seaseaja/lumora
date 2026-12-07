@@ -34,8 +34,8 @@ from models import (Arcana, ChatIndicatorScore, ChatPersonStat, ChatSignal, Chat
 import payments
 from emailer import EmailError, send_password_reset_email, send_verification_email
 from security import (audit, client_ip, consume_email_token, csrf_token, current_login_session, end_login_session,
-                      hash_password, issue_email_token, rate_limited, revoke_other_sessions, start_login_session,
-                      valid_email, verify_csrf, verify_password)
+                      hash_password, issue_email_token, new_totp_secret, rate_limited, revoke_other_sessions,
+                      start_login_session, totp_uri, valid_email, verify_csrf, verify_password, verify_totp)
 
 from database import ENV_FILE
 load_dotenv(ENV_FILE)
@@ -142,9 +142,22 @@ def require_user(user=Depends(get_user)):
     return user
 
 
+class NeedAdmin2FA(Exception):
+    pass
+
+
+@app.exception_handler(NeedAdmin2FA)
+def need_admin_2fa(request: Request, exc: NeedAdmin2FA):
+    return RedirectResponse("/profile/2fa?msg=Admin%20pages%20require%20two-factor%20authentication.%20Set%20it%20up%20first.",
+                            status_code=303)
+
+
 def require_admin(user=Depends(require_user)):
     if user.role != "admin":
         raise HTTPException(status_code=403, detail="Khusus admin")
+    # Admin melihat data penjualan semua user, jadi password saja tidak cukup.
+    if not user.totp_enabled:
+        raise NeedAdmin2FA()
     return user
 
 
@@ -446,8 +459,52 @@ def login(
     if not user.email_verified_at:
         # Password benar tetapi email belum dibuktikan: belum boleh masuk.
         return fail("Verify your email before logging in. Check your inbox or request a new link.", 403, True)
+    if user.totp_enabled:
+        # Password benar, tetapi session baru dibuat setelah kode authenticator juga benar.
+        request.session.clear()
+        request.session["mfa_uid"], request.session["mfa_at"] = user.id, int(time.time())
+        return RedirectResponse("/login/2fa", status_code=303)
     start_login_session(session, request, user.id)
     audit(session, "login", user_id=user.id, request=request)
+    return RedirectResponse("/dashboard", status_code=303)
+
+
+MFA_PENDING_SECONDS = 300
+
+
+def pending_mfa_user(request: Request, session: Session) -> User | None:
+    uid, started = request.session.get("mfa_uid"), request.session.get("mfa_at", 0)
+    if not uid or time.time() - started > MFA_PENDING_SECONDS:
+        return None
+    user = session.get(User, uid)
+    if not user or not user.is_active or not user.email_verified_at or not user.totp_enabled:
+        return None
+    return user
+
+
+@app.get("/login/2fa")
+def login_2fa_form(request: Request, session: Session = Depends(get_session)):
+    if not pending_mfa_user(request, session):
+        return RedirectResponse("/login", status_code=303)
+    return render(request, "login_2fa.html", error=None)
+
+
+@app.post("/login/2fa", dependencies=[Depends(verify_csrf)])
+def login_2fa(request: Request, code: str = Form(""), session: Session = Depends(get_session)):
+    user = pending_mfa_user(request, session)
+    if not user:
+        request.session.clear()
+        return RedirectResponse("/login?msg=Your%20login%20timed%20out.%20Log%20in%20again.", status_code=303)
+    if rate_limited(session, f"2fa:user:{user.id}", 5, 900):
+        request.session.clear()
+        audit(session, "login_2fa_rate_limited", user_id=user.id, request=request)
+        return RedirectResponse("/login?msg=Too%20many%20wrong%20codes.%20Wait%2015%20minutes%20and%20log%20in%20again.",
+                                status_code=303)
+    if not verify_totp(session, user.id, user.totp_secret or "", code):
+        audit(session, "login_2fa_failed", user_id=user.id, request=request)
+        return render(request, "login_2fa.html", status_code=400, error="That code is not correct. Try the newest code.")
+    start_login_session(session, request, user.id)  # juga menghapus status mfa_* dari cookie
+    audit(session, "login", detail="2fa", user_id=user.id, request=request)
     return RedirectResponse("/dashboard", status_code=303)
 
 
@@ -601,6 +658,68 @@ def delete_account(request: Request, current_password: str = Form(""), confirm_t
     audit(session, "account_deleted", user_id=user.id, request=request)
     request.session.clear()
     return RedirectResponse("/login?msg=Your%20account%20and%20personal%20data%20were%20deleted.", status_code=303)
+
+
+@app.get("/profile/2fa")
+def twofa_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
+    if not user.totp_enabled and not user.totp_secret:
+        # Rahasia disimpan dulu tapi belum aktif; baru aktif setelah user membuktikan kodenya benar.
+        user.totp_secret = new_totp_secret()
+        session.add(user)
+        session.commit()
+    secret = None if user.totp_enabled else user.totp_secret
+    return render(request, "twofa.html", user=user, secret=secret,
+                  secret_groups=" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)) if secret else "",
+                  otpauth=totp_uri(secret, user.email) if secret else "",
+                  msg=request.query_params.get("msg"), error=None)
+
+
+@app.post("/profile/2fa/enable", dependencies=[Depends(verify_csrf)])
+def twofa_enable(request: Request, current_password: str = Form(""), code: str = Form(""),
+                 user=Depends(require_user), session: Session = Depends(get_session)):
+    def fail(message: str, status: int = 400):
+        secret = user.totp_secret or ""
+        return render(request, "twofa.html", status_code=status, user=user, secret=secret,
+                      secret_groups=" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)),
+                      otpauth=totp_uri(secret, user.email) if secret else "", msg=None, error=message)
+
+    if user.totp_enabled:
+        return RedirectResponse("/profile/2fa", status_code=303)
+    if rate_limited(session, f"2fa-setup:user:{user.id}", 10, 900):
+        return fail("Too many attempts. Wait 15 minutes and try again.", 429)
+    if not verify_password(current_password, user.password_hash):
+        return fail("Your current password is incorrect.")
+    if not verify_totp(session, user.id, user.totp_secret or "", code):
+        return fail("That code is not correct. Check that the time on your phone is set automatically.")
+    user.totp_enabled = True
+    session.add(user)
+    session.commit()
+    revoke_other_sessions(session, user.id, request.session.get("sid"))
+    audit(session, "2fa_enabled", user_id=user.id, request=request)
+    return RedirectResponse("/profile/2fa?msg=Two-factor%20authentication%20is%20on.", status_code=303)
+
+
+@app.post("/profile/2fa/disable", dependencies=[Depends(verify_csrf)])
+def twofa_disable(request: Request, current_password: str = Form(""), code: str = Form(""),
+                  user=Depends(require_user), session: Session = Depends(get_session)):
+    def fail(message: str, status: int = 400):
+        return render(request, "twofa.html", status_code=status, user=user, secret=None, secret_groups="",
+                      otpauth="", msg=None, error=message)
+
+    if not user.totp_enabled:
+        return RedirectResponse("/profile/2fa", status_code=303)
+    if user.role == "admin":
+        return fail("Two-factor authentication is required for admin accounts and cannot be turned off.", 403)
+    if rate_limited(session, f"2fa-setup:user:{user.id}", 10, 900):
+        return fail("Too many attempts. Wait 15 minutes and try again.", 429)
+    if not verify_password(current_password, user.password_hash) or \
+            not verify_totp(session, user.id, user.totp_secret or "", code):
+        return fail("Your password or code is not correct.")
+    user.totp_enabled, user.totp_secret = False, None
+    session.add(user)
+    session.commit()
+    audit(session, "2fa_disabled", user_id=user.id, request=request)
+    return RedirectResponse("/profile/2fa?msg=Two-factor%20authentication%20is%20off.", status_code=303)
 
 
 @app.get("/avatar/{user_id}")

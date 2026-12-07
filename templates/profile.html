@@ -43,6 +43,12 @@
     <div class="mt-3"><button class="btn" type="submit">Change password</button></div>
   </form>
 
+  <div class="card profile-card mt-4">
+    <h2 class="h5">Two-factor authentication</h2>
+    <p class="muted small mb-2">{% if user.totp_enabled %}On. Your login also needs a code from your authenticator app.{% else %}Off. Add a code from an authenticator app to your login.{% endif %}</p>
+    <div><a class="btn btn-ghost" href="/profile/2fa">{% if user.totp_enabled %}Manage{% else %}Set up{% endif %}</a></div>
+  </div>
+
   {% if user.role != 'admin' %}
   <form class="card profile-card mt-4" method="post" action="/profile/delete">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
