@@ -7,6 +7,6 @@ joblib==1.5.2
 psycopg2-binary==2.9.13
 python-dotenv==1.2.4
 python-multipart==0.0.33
-scikit-learn==1.7.2
+scikit-learn==1.9.1
 sqlmodel==0.0.50
 uvicorn==0.54.0
