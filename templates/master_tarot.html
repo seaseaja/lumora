@@ -13,7 +13,7 @@
           <td>{{ c.name }}</td><td>{{ c.suit }}</td><td>{{ c.upright }}</td><td>{{ c.reversed_meaning }}</td>
           <td class="actions">
             <a href="/master/tarot?edit={{ c.id }}">Edit</a>
-            <form method="post" action="/master/tarot/{{ c.id }}/delete" onsubmit="return confirm('Delete this card?');">
+            <form method="post" action="/master/tarot/{{ c.id }}/delete" data-confirm="Delete this card?">
               <input type="hidden" name="csrf_token" value="{{ csrf }}">
               <button class="link-danger" type="submit">Delete</button>
             </form>

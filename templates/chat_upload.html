@@ -14,8 +14,8 @@
 {% else %}
 <form class="card compact-form chat-upload-form" method="post" action="/chat/analyze" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf }}">
-  <label for="chat_file">WhatsApp export (.txt or .zip, up to 20 MB)</label>
-  <input id="chat_file" type="file" name="chat_file" accept=".txt,.zip,text/plain,application/zip" required>
+  <label for="chat_file">WhatsApp export (.txt or .zip, up to 4 MB; export "Without media")</label>
+  <input id="chat_file" type="file" name="chat_file" accept=".txt,.zip,text/plain,application/zip" data-max-bytes="4194304" data-max-message="This file is larger than 4 MB. Export the chat without media, or zip the .txt file first." required>
   <p class="form-text">A ZIP must contain exactly one WhatsApp .txt export. Text-only export is recommended; media files are not needed.</p>
   <div class="split">
     <div class="grow"><label for="my_alias">Your chart label</label><input id="my_alias" name="my_alias" value="{{ my_alias|default('You') }}" maxlength="50"></div>
@@ -64,7 +64,7 @@
         <td>{% if row.ml_level %}{{ row.ml_level }}{% if row.ml_confidence is not none %} ({{ (row.ml_confidence * 100)|round(0)|int }}% highest class probability){% endif %}{% else %}Model not trained{% endif %}</td>
         <td>
           <a href="/reports/{{ row.reading_id }}">Open</a>
-          <form method="post" action="/reports/{{ row.reading_id }}/delete" class="inline-delete" onsubmit="return confirm('Delete this prediction? The linked chat report is deleted too.');">
+          <form method="post" action="/reports/{{ row.reading_id }}/delete" class="inline-delete" data-confirm="Delete this prediction? The linked chat report is deleted too.">
             <input type="hidden" name="csrf_token" value="{{ csrf }}">
             <input type="hidden" name="next" value="chat">
             <button type="submit">Delete</button>

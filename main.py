@@ -33,9 +33,9 @@ from models import (Arcana, ChatIndicatorScore, ChatPersonStat, ChatSignal, Chat
                     TarotDraw, User, UserAvatar, WebhookEvent, ZodiacReading, ZodiacSign, utcnow)
 import payments
 from emailer import EmailError, send_password_reset_email, send_verification_email
-from security import (audit, client_ip, consume_email_token, csrf_token, current_login_session, end_login_session,
+from security import (audit, cleanup_old_rows, client_ip, consume_email_token, csrf_token, current_login_session, end_login_session,
                       hash_password, issue_email_token, new_totp_secret, rate_limited, revoke_other_sessions,
-                      start_login_session, totp_uri, valid_email, verify_csrf, verify_password, verify_totp)
+                      open_totp_secret, seal_totp_secret, start_login_session, totp_uri, valid_email, verify_csrf, verify_password, verify_totp)
 
 from database import ENV_FILE
 load_dotenv(ENV_FILE)
@@ -49,6 +49,7 @@ COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 SANDBOX_SIMULATOR = os.getenv("PAYMENT_SANDBOX_SIMULATOR", "false").lower() == "true" and not COOKIE_SECURE
 APP_BASE_URL = (os.getenv("APP_BASE_URL") or "").rstrip("/")
 ORDER_MINUTES = 15
+CHAT_UPLOAD_MAX = 4 * 1024 * 1024
 
 MAX_FAILS = 5
 LOCK_MINUTES = 15
@@ -73,8 +74,10 @@ app.add_middleware(
 )
 
 
+# script-src memakai nonce per request: script inline yang disisipkan penyerang (XSS) tidak punya nonce,
+# jadi browser menolak menjalankannya. Template wajib memakai <script nonce="{{ csp_nonce }}">.
 CSP = ("default-src 'self'; "
-       "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+       "script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net; "
        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; "
        "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; "
@@ -83,8 +86,9 @@ CSP = ("default-src 'self'; "
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    request.state.csp_nonce = secrets.token_urlsafe(16)
     response = await call_next(request)
-    response.headers.setdefault("Content-Security-Policy", CSP)
+    response.headers.setdefault("Content-Security-Policy", CSP.replace("{nonce}", request.state.csp_nonce))
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -108,6 +112,7 @@ def on_startup():
 # Helper
 def render(request: Request, name: str, status_code: int = 200, **ctx):
     ctx["csrf"] = csrf_token(request)
+    ctx["csp_nonce"] = getattr(request.state, "csp_nonce", "")
     ctx.setdefault("user", None)
     ctx.setdefault("now_year", date.today().year)
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
@@ -183,6 +188,18 @@ def contact_page(request: Request, user=Depends(get_user)):
          "email": ""},
     ]
     return render(request, "contact.html", user=user, team=team, public_page=True)
+
+
+@app.get("/internal/cron/cleanup", include_in_schema=False)
+def cron_cleanup(request: Request, session: Session = Depends(get_session)):
+    # Dipanggil Vercel Cron (vercel.json). Vercel mengirim "Authorization: Bearer <CRON_SECRET>".
+    secret = os.getenv("CRON_SECRET", "")
+    sent = request.headers.get("authorization", "")
+    if not secret or not secrets.compare_digest(sent, f"Bearer {secret}"):
+        raise HTTPException(status_code=404)
+    counts = cleanup_old_rows(session)
+    print(f"[cleanup] {counts}")
+    return JSONResponse({"deleted": counts})
 
 
 @app.get("/terms")
@@ -515,7 +532,7 @@ def login_2fa(request: Request, code: str = Form(""), session: Session = Depends
         audit(session, "login_2fa_rate_limited", user_id=user.id, request=request)
         return RedirectResponse("/login?msg=Too%20many%20wrong%20codes.%20Wait%2015%20minutes%20and%20log%20in%20again.",
                                 status_code=303)
-    if not verify_totp(session, user.id, user.totp_secret or "", code):
+    if not verify_totp(session, user.id, open_totp_secret(user.totp_secret), code):
         audit(session, "login_2fa_failed", user_id=user.id, request=request)
         return render(request, "login_2fa.html", status_code=400, error="That code is not correct. Try the newest code.")
     start_login_session(session, request, user.id)  # juga menghapus status mfa_* dari cookie
@@ -677,12 +694,12 @@ def delete_account(request: Request, current_password: str = Form(""), confirm_t
 
 @app.get("/profile/2fa")
 def twofa_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
-    if not user.totp_enabled and not user.totp_secret:
+    if not user.totp_enabled and not open_totp_secret(user.totp_secret):
         # Rahasia disimpan dulu tapi belum aktif; baru aktif setelah user membuktikan kodenya benar.
-        user.totp_secret = new_totp_secret()
+        user.totp_secret = seal_totp_secret(new_totp_secret())
         session.add(user)
         session.commit()
-    secret = None if user.totp_enabled else user.totp_secret
+    secret = None if user.totp_enabled else open_totp_secret(user.totp_secret)
     return render(request, "twofa.html", user=user, secret=secret,
                   secret_groups=" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)) if secret else "",
                   otpauth=totp_uri(secret, user.email) if secret else "",
@@ -693,7 +710,7 @@ def twofa_page(request: Request, user=Depends(require_user), session: Session = 
 def twofa_enable(request: Request, current_password: str = Form(""), code: str = Form(""),
                  user=Depends(require_user), session: Session = Depends(get_session)):
     def fail(message: str, status: int = 400):
-        secret = user.totp_secret or ""
+        secret = open_totp_secret(user.totp_secret)
         return render(request, "twofa.html", status_code=status, user=user, secret=secret,
                       secret_groups=" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)),
                       otpauth=totp_uri(secret, user.email) if secret else "", msg=None, error=message)
@@ -704,7 +721,7 @@ def twofa_enable(request: Request, current_password: str = Form(""), code: str =
         return fail("Too many attempts. Wait 15 minutes and try again.", 429)
     if not verify_password(current_password, user.password_hash):
         return fail("Your current password is incorrect.")
-    if not verify_totp(session, user.id, user.totp_secret or "", code):
+    if not verify_totp(session, user.id, open_totp_secret(user.totp_secret), code):
         return fail("That code is not correct. Check that the time on your phone is set automatically.")
     user.totp_enabled = True
     session.add(user)
@@ -728,7 +745,7 @@ def twofa_disable(request: Request, current_password: str = Form(""), code: str 
     if rate_limited(session, f"2fa-setup:user:{user.id}", 10, 900):
         return fail("Too many attempts. Wait 15 minutes and try again.", 429)
     if not verify_password(current_password, user.password_hash) or \
-            not verify_totp(session, user.id, user.totp_secret or "", code):
+            not verify_totp(session, user.id, open_totp_secret(user.totp_secret), code):
         return fail("Your password or code is not correct.")
     user.totp_enabled, user.totp_secret = False, None
     session.add(user)
@@ -2147,9 +2164,10 @@ async def chat_analyze(request: Request, chat_file: UploadFile=File(...), my_ali
     filename = chat_file.filename or ""
     if not filename.lower().endswith((".txt", ".zip")):
         return fail("Upload a WhatsApp .txt export or a .zip containing exactly one .txt export.")
-    data = await chat_file.read(20 * 1024 * 1024 + 1)
-    if len(data) > 20 * 1024 * 1024:
-        return fail("The uploaded file must be 20 MB or smaller.")
+    # Vercel menolak body request di atas ~4,5 MB sebelum sampai ke aplikasi, jadi batasnya 4 MB.
+    data = await chat_file.read(CHAT_UPLOAD_MAX + 1)
+    if len(data) > CHAT_UPLOAD_MAX:
+        return fail("The file must be 4 MB or smaller. Export the chat without media, or upload it as a .zip (text compresses well).", 413)
     try:
         raw = read_whatsapp_upload(filename, data)
     except ValueError as exc:

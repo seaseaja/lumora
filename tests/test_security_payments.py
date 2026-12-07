@@ -37,14 +37,19 @@ from sqlmodel import create_engine  # noqa: E402
 
 # Another test module may have imported `database` first with an in-memory SQLite URL
 # (each connection gets an empty DB). Always point the app at this module's own file DB.
-database.engine = create_engine(os.environ["DATABASE_URL"] if "test.db" in os.environ["DATABASE_URL"]
-                                else "sqlite:///" + os.path.join(_TMP, "test.db").replace("\\", "/"),
-                                connect_args={"check_same_thread": False})
+# LUMORA_TEST_DATABASE_URL: jalankan tes yang sama di PostgreSQL (mis. branch Neon sementara, JANGAN production).
+_PG = os.environ.get("LUMORA_TEST_DATABASE_URL", "")
+if _PG:
+    database.engine = create_engine(_PG.replace("postgresql://", "postgresql+psycopg2://", 1), pool_pre_ping=True)
+else:
+    database.engine = create_engine(os.environ["DATABASE_URL"] if "test.db" in os.environ["DATABASE_URL"]
+                                    else "sqlite:///" + os.path.join(_TMP, "test.db").replace("\\", "/"),
+                                    connect_args={"check_same_thread": False})
 engine = database.engine
 create_db_and_tables = database.create_db_and_tables
 from models import (Arcana, EmailToken, Entitlement, LoginSession, Order, Payment, RateLimit, Reading, Service, TarotCard, User,  # noqa: E402
                     WebhookEvent, ZodiacSign, utcnow)
-from security import hash_password, issue_email_token, totp_code, verify_password, verify_totp  # noqa: E402
+from security import hash_password, issue_email_token, open_totp_secret, totp_code, verify_password, verify_totp  # noqa: E402
 
 SERVER_KEY = os.environ["MIDTRANS_SERVER_KEY"]
 PASSWORD = "correct horse battery"
@@ -628,7 +633,10 @@ class TwoFactor(Base):
         client = self.logged_in("tfa-enable@example.com")
         page = client.get("/profile/2fa").text
         with Session(engine) as s:
-            secret = s.get(User, uid).totp_secret
+            stored = s.get(User, uid).totp_secret
+        self.assertTrue(stored.startswith("v1:"))  # tersimpan terenkripsi
+        secret = open_totp_secret(stored)
+        self.assertNotIn(secret, stored)
         self.assertIn(" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)), page)
         token = csrf_of(client, "/profile/2fa")
         r = client.post("/profile/2fa/enable", data={"current_password": "wrong", "code": totp_code(secret),
@@ -657,3 +665,61 @@ class LegalPages(Base):
             self.assertEqual(r.status_code, 200, path)
         self.assertIn('href="/privacy"', client.get("/register").text)
         self.assertIn('href="/refund"', client.get("/login").text)
+
+
+class HardeningExtras(Base):
+    def test_csp_uses_nonce_not_unsafe_inline_for_scripts(self):
+        r = TestClient(main.app).get("/login")
+        csp = r.headers["content-security-policy"]
+        script_src = [part for part in csp.split(";") if part.strip().startswith("script-src")][0]
+        self.assertNotIn("unsafe-inline", script_src)
+        nonce = re.search(r"'nonce-([^']+)'", script_src).group(1)
+        self.assertNotEqual(nonce, re.search(r"'nonce-([^']+)'", TestClient(main.app).get("/login")
+                                             .headers["content-security-policy"]).group(1))
+
+    def test_templates_have_no_inline_handlers_or_unnonced_scripts(self):
+        from pathlib import Path
+        for path in Path(main.BASE_DIR, "templates").glob("*.html"):
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"\son(click|submit|load|change|input)=", text), path.name)
+            for tag in re.findall(r"<script\b[^>]*>", text):
+                self.assertTrue("src=" in tag or "nonce=" in tag, f"{path.name}: {tag}")
+
+    def test_cron_cleanup_requires_secret(self):
+        client = TestClient(main.app)
+        with mock.patch.dict(os.environ, {"CRON_SECRET": "cron-test-secret"}):
+            self.assertEqual(client.get("/internal/cron/cleanup").status_code, 404)
+            self.assertEqual(client.get("/internal/cron/cleanup", headers={"Authorization": "Bearer wrong"}).status_code, 404)
+            with Session(engine) as s:
+                s.add(RateLimit(key="old-row", window_start=utcnow() - timedelta(days=5), count=1))
+                s.commit()
+            r = client.get("/internal/cron/cleanup", headers={"Authorization": "Bearer cron-test-secret"})
+            self.assertEqual(r.status_code, 200)
+            with Session(engine) as s:
+                self.assertIsNone(s.get(RateLimit, "old-row"))
+        with mock.patch.dict(os.environ, {"CRON_SECRET": ""}):
+            self.assertEqual(client.get("/internal/cron/cleanup", headers={"Authorization": "Bearer "}).status_code, 404)
+
+    def test_security_alert_is_throttled(self):
+        import security
+        sent = []
+        with mock.patch.object(security, "send_security_alert", lambda *a: sent.append(a)):
+            with Session(engine) as s:
+                for _ in range(3):
+                    security.audit(s, "webhook_bad_signature", detail="ORD-X")
+                security.audit(s, "login", detail="normal event")
+        self.assertEqual(len(sent), 1)
+
+    def test_chat_upload_over_4mb_is_rejected(self):
+        uid = self.make_user("big-upload@example.com")
+        with Session(engine) as s:
+            service = s.exec(select(Service).where(Service.code == "chat")).first()
+            order = Order(user_id=uid, service_id=service.id, amount=10000, status="paid", order_code="ORD-BIG-1")
+            s.add(order)
+            s.commit()
+            s.add(Entitlement(user_id=uid, product="chat", order_id=order.id))
+            s.commit()
+        client = self.logged_in("big-upload@example.com")
+        r = client.post("/chat/analyze", data={"consent": "yes", "csrf_token": csrf_of(client, "/chat")},
+                        files={"chat_file": ("chat.txt", b"x" * (main.CHAT_UPLOAD_MAX + 1), "text/plain")})
+        self.assertEqual(r.status_code, 413)

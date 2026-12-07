@@ -18,6 +18,8 @@ ALTERS = [
     "ALTER TABLE chat_keywords ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE",
     "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_order_code ON orders (order_code)",
     "ALTER TABLE payments ADD COLUMN IF NOT EXISTS redirect_url VARCHAR(300)",
+    # Rahasia TOTP sekarang disimpan terenkripsi (Fernet), lebih panjang dari 64 karakter.
+    "ALTER TABLE users ALTER COLUMN totp_secret TYPE VARCHAR(255)",
 ]
 
 create_db_and_tables()  # bikin tabel-tabel baru dulu (database kosong seperti Neon baru)

@@ -26,7 +26,7 @@
     <form method="post" action="/orders/{{ order.id }}/pay"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn pay-button">Bayar sekarang</button></form>
     <form method="post" action="/orders/{{ order.id }}/check" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn btn-secondary">Saya sudah bayar, cek status</button></form>
     {% endif %}
-    <script>
+    <script nonce="{{ csp_nonce }}">
       (() => {
         const timer = document.getElementById('payment-countdown');
         let remaining = Number(timer.dataset.seconds || 0);

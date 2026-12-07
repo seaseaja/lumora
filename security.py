@@ -7,6 +7,7 @@ import secrets
 import struct
 import time
 from datetime import timedelta
+from html import escape as html_escape
 
 import bcrypt
 from fastapi import HTTPException, Request
@@ -16,6 +17,7 @@ from sqlmodel import Session, select
 from models import AuditLog, EmailToken, LoginSession, RateLimit, utcnow
 
 SESSION_IDLE_HOURS = 8
+AUDIT_RETENTION_DAYS = 365
 EMAIL_TOKEN_HOURS = 24
 # Cukup ketat untuk menolak "a@b" dan spasi, tanpa mencoba meniru seluruh RFC 5322.
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -68,10 +70,57 @@ async def verify_csrf(request: Request):
         raise HTTPException(status_code=403, detail="CSRF token tidak valid")
 
 
-def audit(session: Session, event: str, detail: str = "", user_id=None, request: Request = None):
+# Kejadian yang mungkin berarti serangan: dikirim ke email pemilik (maks. 1 email per jenis per 15 menit).
+ALERT_EVENTS = {
+    "webhook_bad_signature": "Someone sent a payment notification with an invalid signature.",
+    "payment_mismatch": "A payment amount or order did not match what Lumora expected.",
+    "login_rate_limited": "Many failed logins from one network or for one account (possible brute force).",
+    "login_2fa_rate_limited": "Many wrong two-factor codes after a correct password (password may be compromised).",
+    "2fa_disabled": "A user turned off two-factor authentication.",
+}
+
+
+def audit(session: Session, event: str, detail: str = "", user_id=None, request: Request | None = None):
     ip = client_ip(request) or None
     session.add(AuditLog(user_id=user_id, event=event, detail=detail[:300], ip=ip))
     session.commit()
+    if event in ALERT_EVENTS:
+        # Baris log terstruktur: bisa dicari / dipasangi alert di Vercel Logs ("[security-alert]").
+        print(f"[security-alert] event={event} user_id={user_id} ip={ip} detail={detail[:120]!r}")
+        if not rate_limited(session, f"alert:{event}", 1, 900):
+            send_security_alert(event, detail, user_id, ip)
+
+
+def send_security_alert(event: str, detail: str, user_id, ip) -> None:
+    from emailer import EmailError, send_email  # import di sini supaya tidak ada import melingkar
+
+    to = (os.getenv("ALERT_EMAIL") or os.getenv("ADMIN_EMAIL") or "").strip()
+    if not to:
+        return
+    text = (f"Lumora security alert: {event}\n\n{ALERT_EVENTS[event]}\n\n"
+            f"User ID: {user_id}\nIP: {ip}\nDetail: {detail[:200]}\n\n"
+            "Further alerts of this type are paused for 15 minutes. Check audit_logs for the full history.")
+    try:
+        send_email(to, f"[Lumora] Security alert: {event}", text, "<pre>" + html_escape(text) + "</pre>")
+    except EmailError as exc:
+        print(f"Security alert email failed: {exc}")
+
+
+def cleanup_old_rows(session: Session) -> dict:
+    """Hapus data teknis yang sudah tidak berguna. Order, pembayaran, dan reading tidak disentuh."""
+    from sqlmodel import delete
+
+    now = utcnow()
+    rules = {
+        "rate_limits": delete(RateLimit).where(RateLimit.window_start < now - timedelta(days=2)),
+        "email_tokens": delete(EmailToken).where(EmailToken.expires_at < now - timedelta(days=7)),
+        "login_sessions": delete(LoginSession).where(
+            (LoginSession.revoked == True) | (LoginSession.last_seen_at < now - timedelta(days=30))),  # noqa: E712
+        "audit_logs": delete(AuditLog).where(AuditLog.created_at < now - timedelta(days=AUDIT_RETENTION_DAYS)),
+    }
+    counts = {name: session.exec(stmt).rowcount for name, stmt in rules.items()}
+    session.commit()
+    return counts
 
 
 # Rate limiting
@@ -206,6 +255,37 @@ def verify_totp(session: Session, user_id: int, secret: str, code: str) -> bool:
             # Catat langkah yang terpakai; kalau sudah pernah tercatat berarti replay.
             return not rate_limited(session, f"totp-used:{user_id}:{step}", 1, TOTP_STEP * 4)
     return False
+
+
+def _totp_cipher():
+    from cryptography.fernet import Fernet
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    # TOTP_ENCRYPTION_KEY (opsional) memisahkan kunci ini dari SECRET_KEY. Tanpa itu, kunci diturunkan
+    # dari SECRET_KEY: mengganti SECRET_KEY berarti semua user harus setup ulang 2FA.
+    material = (os.getenv("TOTP_ENCRYPTION_KEY") or os.getenv("SECRET_KEY") or "").encode()
+    if not material:
+        raise RuntimeError("SECRET_KEY belum diisi")
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"lumora-totp-v1").derive(material)
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def seal_totp_secret(secret: str) -> str:
+    """Enkripsi rahasia TOTP sebelum disimpan, supaya bocornya database saja tidak cukup untuk membuat kode."""
+    return "v1:" + _totp_cipher().encrypt(secret.encode()).decode()
+
+
+def open_totp_secret(stored: str | None) -> str:
+    if not stored:
+        return ""
+    if stored.startswith("v1:"):
+        from cryptography.fernet import InvalidToken
+        try:
+            return _totp_cipher().decrypt(stored[3:].encode()).decode()
+        except InvalidToken:
+            return ""  # kunci berubah: kode apa pun ditolak, user perlu reset 2FA
+    return stored  # data lama sebelum enkripsi
 
 
 def totp_uri(secret: str, email: str) -> str:

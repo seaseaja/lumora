@@ -24,7 +24,7 @@ class User(SQLModel, table=True):
     is_active: bool = True
     failed_logins: int = 0
     locked_until: Optional[NaiveDatetime] = None
-    totp_secret: Optional[str] = Field(default=None, max_length=64)  # 2FA (opsional)
+    totp_secret: Optional[str] = Field(default=None, max_length=255)  # 2FA, terenkripsi (security.seal_totp_secret)
     totp_enabled: bool = False
     email_verified_at: Optional[NaiveDatetime] = None  # None = belum terverifikasi, login ditolak
     created_at: NaiveDatetime = Field(default_factory=utcnow)

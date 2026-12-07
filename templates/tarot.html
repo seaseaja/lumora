@@ -84,7 +84,7 @@
   <p class="tarot-disclaimer">Tarot is a reflection tool, not a source of certainty. Keep your own judgment at the center.</p>
   {% endif %}
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const question = document.getElementById('question');
   const count = document.getElementById('question-count');
