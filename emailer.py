@@ -46,8 +46,10 @@ def _send_smtp(to: str, subject: str, text: str, html_body: str) -> None:
 
     host, port, user, password = _smtp_settings()
     msg = EmailMessage()
-    # Pengirim harus alamat akun SMTP itu sendiri, kalau tidak Gmail menolak/menandai spam.
-    msg["From"] = formataddr(("Lumora", user))
+    # Gmail: pengirim harus alamat akun SMTP itu sendiri. Layanan seperti Brevo memakai login SMTP
+    # khusus (xxx@smtp-brevo.com), jadi alamat pengirim yang sudah diverifikasi diisi lewat SMTP_FROM.
+    sender = os.getenv("SMTP_FROM", "").strip() or user
+    msg["From"] = formataddr(("Lumora", sender))
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(text)

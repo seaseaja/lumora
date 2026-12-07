@@ -85,7 +85,7 @@ Production: https://lumora-mu-ruddy.vercel.app
 
 - Environment variable di Vercel (Production):
   - Wajib: `DATABASE_URL`, `SECRET_KEY` (beda dengan lokal), `COOKIE_SECURE=true`, `APP_BASE_URL=https://lumora-mu-ruddy.vercel.app`
-  - Email (pilih salah satu): gratis tanpa domain `SMTP_USER` + `SMTP_PASSWORD` (Gmail + App Password, ±500 email/hari), atau `RESEND_API_KEY` + `EMAIL_FROM` (butuh domain sendiri). `ALERT_EMAIL` = penerima alert keamanan
+  - Email (pilih salah satu): gratis tanpa domain `SMTP_USER` + `SMTP_PASSWORD` (Gmail + App Password, ±500 email/hari; atau Brevo: `SMTP_HOST=smtp-relay.brevo.com`, `SMTP_PORT=587`, `SMTP_USER` = login SMTP Brevo, `SMTP_PASSWORD` = SMTP key, `SMTP_FROM` = alamat pengirim yang sudah diverifikasi di Brevo, 300 email/hari), atau `RESEND_API_KEY` + `EMAIL_FROM` (butuh domain sendiri). `ALERT_EMAIL` = penerima alert keamanan
   - Tanpa `MIDTRANS_SERVER_KEY`, tombol beli diganti pesan "Payments are not open yet" dan tidak ada order yang dibuat
   - Pembayaran: `MIDTRANS_SERVER_KEY` (production), `MIDTRANS_IS_PRODUCTION=true`. Notification URL di dashboard Midtrans: `https://lumora-mu-ruddy.vercel.app/payments/midtrans/notification`
   - Lainnya: `CRON_SECRET` (pembersihan data harian lewat Vercel Cron), `TOTP_ENCRYPTION_KEY` (opsional), `GEMINI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`

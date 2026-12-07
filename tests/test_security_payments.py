@@ -765,3 +765,32 @@ class PaymentsClosedAndSmtp(Base):
         self.assertEqual(sent[1], ("login", "lumora.app@gmail.com", "abcdefghijklmnop"))
         self.assertIn("lumora.app@gmail.com", sent[2][1])
         self.assertEqual(sent[2][2], "someone@example.com")
+
+    def test_smtp_relay_uses_starttls_and_smtp_from(self):
+        import emailer
+        sent = []
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=None):
+                sent.append(("connect", host, port))
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+            def starttls(self, context=None):
+                sent.append(("starttls",))
+            def login(self, user, password):
+                sent.append(("login", user, password))
+            def send_message(self, msg):
+                sent.append(("send", msg["From"]))
+
+        env = {"RESEND_API_KEY": "", "EMAIL_FROM": "", "SMTP_USER": "abc123@smtp-brevo.com",
+               "SMTP_PASSWORD": "xsmtpsib-key", "SMTP_HOST": "smtp-relay.brevo.com", "SMTP_PORT": "587",
+               "SMTP_FROM": "lumora.app@gmail.com"}
+        with mock.patch.dict(os.environ, env), mock.patch("smtplib.SMTP", FakeSMTP):
+            emailer.send_email("someone@example.com", "Hi", "text", "<p>text</p>")
+        self.assertEqual(sent[0], ("connect", "smtp-relay.brevo.com", 587))
+        self.assertEqual(sent[1], ("starttls",))
+        self.assertEqual(sent[2], ("login", "abc123@smtp-brevo.com", "xsmtpsib-key"))
+        self.assertIn("lumora.app@gmail.com", sent[3][1])
+        self.assertNotIn("smtp-brevo", sent[3][1])
