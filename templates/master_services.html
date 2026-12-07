@@ -19,7 +19,7 @@
             {% if s.id in used %}
               <span class="muted small" title="This service has orders. Turn it off instead of deleting it.">In use</span>
             {% else %}
-            <form method="post" action="/master/services/{{ s.id }}/delete" onsubmit="return confirm('Delete this service?');">
+            <form method="post" action="/master/services/{{ s.id }}/delete" data-confirm="Delete this service?">
               <input type="hidden" name="csrf_token" value="{{ csrf }}">
               <button class="link-danger" type="submit">Delete</button>
             </form>
