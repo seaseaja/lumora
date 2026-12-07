@@ -28,6 +28,15 @@ Skema database sudah didefinisikan di `models.py` dan tabel dibuat otomatis saat
 
    `seed.py` membuat akun admin awal serta data demo. Startup aplikasi membuat tabel jika belum ada. Bila database sebelumnya berisi tabel dari versi lama, jalankan `python migrate.py` sekali untuk menambah kolom versi baru. Jangan jalankan migrasi terhadap database yang belum kamu pilih dengan sengaja.
 
+## Verifikasi email, pembayaran, dan akses premium
+
+- **Verifikasi email** (Resend): akun baru tidak bisa login sebelum link verifikasi dibuka. Isi `RESEND_API_KEY` dan `EMAIL_FROM`. Tanpa keduanya, mode lokal (`COOKIE_SECURE=false`) menulis link ke log server; di production pendaftaran tetap berjalan tetapi email gagal terkirim dan tercatat di log.
+- **Midtrans Snap**: isi `MIDTRANS_SERVER_KEY` (sandbox: `SB-Mid-server-...`) dan `MIDTRANS_IS_PRODUCTION=false`. Di dashboard Midtrans set *Payment Notification URL* ke `<APP_BASE_URL>/payments/midtrans/notification`. Saat menjalankan di localhost, Midtrans tidak bisa mengirim webhook; pakai tombol **Saya sudah bayar, cek status** di halaman checkout (server menanyakan status ke Midtrans).
+- **Produk**: `chat` = akses Chat Analysis permanen per akun (tabel `entitlements`), `tarot` = per reading (`readings.order_id`), `matrix` = per reading. Harga diatur di **Master → Services**; harga 0 berarti produk tidak bisa dibeli.
+- **Simulator**: `PAYMENT_SANDBOX_SIMULATOR=true` hanya untuk demo lokal dan otomatis mati saat `COOKIE_SECURE=true`.
+- **Database dev**: jangan uji dengan `.env` yang menunjuk ke Neon production. Buat branch Neon `dev`, simpan URL-nya di `.env.development`, lalu jalankan dengan `$env:LUMORA_ENV_FILE=".env.development"`.
+- **Test keamanan** (SQLite sementara, Midtrans/email di-mock): `python -m unittest tests.test_security_payments -v` (butuh `httpx` dari `requirements-dev.txt`).
+
 ## AI untuk Tarot
 
 Tarot dapat memakai OpenAI Responses API untuk memilih spread, membuat preview dan interpretasi setelah checkout, serta menjawab follow-up dalam konteks reading yang sama.

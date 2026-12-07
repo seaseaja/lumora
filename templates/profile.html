@@ -24,6 +24,7 @@
     <div class="row g-3">
       <div class="col-12 col-md-6"><label class="form-label" for="name">Name</label><input class="form-control" id="name" name="name" type="text" maxlength="100" required value="{{ values.name or user.name }}"></div>
       <div class="col-12 col-md-6"><label class="form-label" for="email">Email</label><input class="form-control" id="email" name="email" type="email" maxlength="150" required value="{{ values.email or user.email }}"></div>
+      <div class="col-12 col-md-6"><label class="form-label" for="current_password">Current password</label><input class="form-control" id="current_password" name="current_password" type="password" autocomplete="current-password"><div class="form-text">Only needed when changing your email. We send a confirmation link to the new address.</div></div>
       <div class="col-12 col-md-6"><label class="form-label" for="birth_date">Date of birth</label><input class="form-control" id="birth_date" name="birth_date" type="date" value="{{ values.birth_date if values else (user.birth_date.isoformat() if user.birth_date else '') }}"></div>
       <div class="col-12 col-md-6"><label class="form-label">Member since</label><input class="form-control" type="text" value="{{ user.created_at.strftime('%d %b %Y') }}" disabled></div>
     </div>

@@ -17,11 +17,23 @@ ALTERS = [
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP",
     "ALTER TABLE chat_keywords ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE",
     "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_order_code ON orders (order_code)",
+    "ALTER TABLE payments ADD COLUMN IF NOT EXISTS redirect_url VARCHAR(300)",
 ]
 
 create_db_and_tables()  # bikin tabel-tabel baru dulu (database kosong seperti Neon baru)
 
 with engine.begin() as conn:
+    # Akun yang dibuat sebelum fitur verifikasi email tidak dikunci: mereka ditandai terverifikasi
+    # HANYA pada saat kolom ini pertama kali ditambahkan. Menjalankan migrate.py lagi tidak
+    # akan memverifikasi akun baru yang memang belum verifikasi.
+    has_column = conn.execute(text(
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'users' AND column_name = 'email_verified_at'"
+    )).first()
+    if not has_column:
+        conn.execute(text("ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMP"))
+        updated = conn.execute(text("UPDATE users SET email_verified_at = created_at"))
+        print(f"Kolom email_verified_at ditambahkan; {updated.rowcount} akun lama ditandai terverifikasi.")
     for stmt in ALTERS:
         conn.execute(text(stmt))
 print("Migrasi selesai.")
