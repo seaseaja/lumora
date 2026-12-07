@@ -30,5 +30,30 @@
     </div>
     <div class="d-flex flex-wrap gap-2 mt-4"><button class="btn" type="submit">Save changes</button><a class="btn btn-ghost" href="/dashboard">Cancel</a></div>
   </form>
+
+  <form class="card profile-card mt-4" method="post" action="/profile/password">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <h2 class="h5">Change password</h2>
+    <p class="muted small">Other devices will be logged out.</p>
+    <div class="row g-3">
+      <div class="col-12 col-md-4"><label class="form-label" for="pw_current">Current password</label><input class="form-control" id="pw_current" name="current_password" type="password" autocomplete="current-password" required></div>
+      <div class="col-12 col-md-4"><label class="form-label" for="pw_new">New password</label><input class="form-control" id="pw_new" name="new_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></div>
+      <div class="col-12 col-md-4"><label class="form-label" for="pw_confirm">Repeat new password</label><input class="form-control" id="pw_confirm" name="confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></div>
+    </div>
+    <div class="mt-3"><button class="btn" type="submit">Change password</button></div>
+  </form>
+
+  {% if user.role != 'admin' %}
+  <form class="card profile-card mt-4" method="post" action="/profile/delete">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <h2 class="h5">Delete account</h2>
+    <p class="muted small">This permanently deletes your profile, avatar, and all saved readings and reports. Payment records are kept for accounting but are no longer linked to your name or email. This cannot be undone.</p>
+    <div class="row g-3">
+      <div class="col-12 col-md-6"><label class="form-label" for="del_password">Current password</label><input class="form-control" id="del_password" name="current_password" type="password" autocomplete="current-password" required></div>
+      <div class="col-12 col-md-6"><label class="form-label" for="del_confirm">Type DELETE to confirm</label><input class="form-control" id="del_confirm" name="confirm_text" type="text" autocomplete="off" required></div>
+    </div>
+    <div class="mt-3"><button class="btn btn-danger" type="submit">Delete my account</button></div>
+  </form>
+  {% endif %}
 </div>
 {% endblock %}

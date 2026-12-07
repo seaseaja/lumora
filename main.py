@@ -28,11 +28,11 @@ from database import create_db_and_tables, get_session
 from models import ChatKeyword
 from patterns import build_dictionary, count_patterns
 from lunar_new_year import lunar_new_year
-from models import (Arcana, ChatIndicatorScore, ChatPersonStat, ChatSignal, ChatSession, ClosenessPrediction,
-                    Entitlement, ImlekDate, MatrixReading, Order, Payment, Reading, Service, ShioAnimal, TarotCard,
+from models import (Arcana, ChatIndicatorScore, ChatPersonStat, ChatSignal, ChatSession, ClosenessPrediction, LoginSession,
+                    EmailToken, Entitlement, ImlekDate, MatrixReading, Order, Payment, Reading, Service, ShioAnimal, TarotCard,
                     TarotDraw, User, UserAvatar, WebhookEvent, ZodiacReading, ZodiacSign, utcnow)
 import payments
-from emailer import EmailError, send_verification_email
+from emailer import EmailError, send_password_reset_email, send_verification_email
 from security import (audit, client_ip, consume_email_token, csrf_token, current_login_session, end_login_session,
                       hash_password, issue_email_token, rate_limited, revoke_other_sessions, start_login_session,
                       valid_email, verify_csrf, verify_password)
@@ -91,7 +91,7 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if COOKIE_SECURE:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    if request.url.path.startswith(("/orders", "/login", "/register", "/verify", "/profile", "/chat", "/tarot", "/reports")):
+    if request.url.path.startswith(("/orders", "/login", "/register", "/verify", "/password", "/profile", "/chat", "/tarot", "/reports")):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -173,8 +173,13 @@ def contact_page(request: Request, user=Depends(get_user)):
 
 
 def public_url(request: Request, path: str) -> str:
-    # APP_BASE_URL dipakai di production supaya link email/Midtrans tidak bergantung pada header Host.
-    return f"{APP_BASE_URL or str(request.base_url).rstrip('/')}{path}"
+    # APP_BASE_URL dipakai di production supaya link email/Midtrans tidak bergantung pada header Host
+    # (header Host bisa diisi penyerang, lalu link reset password mengarah ke domain penyerang).
+    if APP_BASE_URL:
+        return f"{APP_BASE_URL}{path}"
+    if COOKIE_SECURE:
+        raise RuntimeError("APP_BASE_URL wajib diisi di production")
+    return f"{str(request.base_url).rstrip('/')}{path}"
 
 
 def send_verification(request: Request, session: Session, user: User, purpose: str = "verify",
@@ -280,7 +285,7 @@ def verify_email(request: Request, token: str = Form(""), session: Session = Dep
     if rate_limited(session, f"verify-token:ip:{client_ip(request)}", 30, 3600):
         return render(request, "verify_email.html", status_code=429, state="resend", token="", msg=None,
                       error="Too many attempts. Try again later.")
-    row = consume_email_token(session, token)
+    row = consume_email_token(session, token, {"verify", "change_email"})
     user = session.get(User, row.user_id) if row else None
     if not row or not user:
         session.rollback()
@@ -325,6 +330,69 @@ def resend_verification(request: Request, email: str = Form(""), session: Sessio
             send_verification(request, session, user)
             audit(session, "verify_resent", user_id=user.id, request=request)
     return render(request, "verify_email.html", state="sent", token="", msg=CHECK_INBOX, error=None)
+
+
+RESET_SENT = ("If an account uses that address, we sent a link to reset the password. "
+              "Open it within 1 hour.")
+
+
+@app.get("/password/forgot")
+def forgot_form(request: Request):
+    return render(request, "password_reset.html", state="request", token="", msg=None, error=None)
+
+
+@app.post("/password/forgot", dependencies=[Depends(verify_csrf)])
+def forgot_password(request: Request, email: str = Form(""), session: Session = Depends(get_session)):
+    email = email.strip().lower()
+    if rate_limited(session, f"reset:ip:{client_ip(request)}", 10, 3600):
+        return render(request, "password_reset.html", status_code=429, state="request", token="", msg=None,
+                      error="Too many requests from this network. Try again in an hour.")
+    if valid_email(email):
+        user = session.exec(select(User).where(User.email == email)).first()
+        # Jawaban selalu sama supaya halaman ini tidak bisa dipakai menebak email terdaftar.
+        if user and user.is_active and not rate_limited(session, f"reset:email:{email}", 3, 3600):
+            token = issue_email_token(session, user.id, "reset", user.email, hours=1)
+            try:
+                send_password_reset_email(user.email, user.name, public_url(request, f"/password/reset?token={token}"))
+            except EmailError as exc:
+                print(f"Password reset email failed for user {user.id}: {exc}")
+            audit(session, "password_reset_requested", user_id=user.id, request=request)
+    return render(request, "password_reset.html", state="sent", token="", msg=RESET_SENT, error=None)
+
+
+@app.get("/password/reset")
+def reset_form(request: Request, token: str = ""):
+    return render(request, "password_reset.html", state="choose", token=token[:100], msg=None, error=None)
+
+
+@app.post("/password/reset", dependencies=[Depends(verify_csrf)])
+def reset_password(request: Request, token: str = Form(""), password: str = Form(""), confirm: str = Form(""),
+                   session: Session = Depends(get_session)):
+    def fail(message: str, status: int = 400, state: str = "choose"):
+        session.rollback()
+        return render(request, "password_reset.html", status_code=status, state=state,
+                      token=token[:100] if state == "choose" else "", msg=None, error=message)
+
+    if rate_limited(session, f"reset-token:ip:{client_ip(request)}", 30, 3600):
+        return fail("Too many attempts. Try again later.", 429, "request")
+    if not 8 <= len(password) <= 128:
+        return fail("Password must be 8 to 128 characters.")
+    if password != confirm:
+        return fail("The two passwords do not match.")
+    row = consume_email_token(session, token, {"reset"})
+    user = session.get(User, row.user_id) if row else None
+    if not row or not user or row.email != user.email or not user.is_active:
+        return fail("This link is invalid, expired, or already used. Request a new one below.", 400, "request")
+    user.password_hash = hash_password(password)
+    user.failed_logins, user.locked_until = 0, None
+    # Link di inbox membuktikan pemilik email, jadi akun yang belum verifikasi ikut terverifikasi.
+    user.email_verified_at = user.email_verified_at or utcnow()
+    session.add(user)
+    session.commit()
+    revoke_other_sessions(session, user.id, None)  # session yang mungkin dicuri ikut mati
+    request.session.clear()
+    audit(session, "password_reset", user_id=user.id, request=request)
+    return RedirectResponse("/login?msg=Password%20changed.%20Log%20in%20with%20your%20new%20password.", status_code=303)
 
 
 @app.get("/login")
@@ -477,6 +545,62 @@ async def profile_update(
         audit(session, "email_change_requested", user_id=user.id, request=request)
         return RedirectResponse("/profile?msg=Profile%20saved.%20To%20finish%20changing%20your%20email%2C%20open%20the%20link%20we%20sent%20to%20the%20new%20address.", status_code=303)
     return RedirectResponse("/profile?msg=Profile%20updated.", status_code=303)
+
+
+@app.post("/profile/password", dependencies=[Depends(verify_csrf)])
+def change_password(request: Request, current_password: str = Form(""), new_password: str = Form(""),
+                    confirm: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
+    def fail(message: str, status: int = 400):
+        return render(request, "profile.html", status_code=status, user=user, msg=None, error=message)
+
+    if rate_limited(session, f"password-change:user:{user.id}", 5, 900):
+        return fail("Too many attempts. Wait 15 minutes and try again.", 429)
+    if not verify_password(current_password, user.password_hash):
+        audit(session, "password_change_failed", user_id=user.id, request=request)
+        return fail("Your current password is incorrect.")
+    if not 8 <= len(new_password) <= 128:
+        return fail("New password must be 8 to 128 characters.")
+    if new_password != confirm:
+        return fail("The two new passwords do not match.")
+    user.password_hash = hash_password(new_password)
+    session.add(user)
+    session.commit()
+    revoke_other_sessions(session, user.id, request.session.get("sid"))  # perangkat lain harus login ulang
+    audit(session, "password_changed", user_id=user.id, request=request)
+    return RedirectResponse("/profile?msg=Password%20changed.%20Other%20devices%20were%20logged%20out.", status_code=303)
+
+
+@app.post("/profile/delete", dependencies=[Depends(verify_csrf)])
+def delete_account(request: Request, current_password: str = Form(""), confirm_text: str = Form(""),
+                   user=Depends(require_user), session: Session = Depends(get_session)):
+    """Hapus data pribadi (hak penghapusan, UU PDP). Order/pembayaran disimpan sebagai catatan transaksi,
+    tetapi akunnya dianonimkan sehingga tidak lagi terhubung ke nama, email, atau tanggal lahir."""
+    def fail(message: str, status: int = 400):
+        return render(request, "profile.html", status_code=status, user=user, msg=None, error=message)
+
+    if rate_limited(session, f"account-delete:user:{user.id}", 5, 900):
+        return fail("Too many attempts. Wait 15 minutes and try again.", 429)
+    if confirm_text.strip().upper() != "DELETE":
+        return fail('Type DELETE to confirm deleting your account.')
+    if not verify_password(current_password, user.password_hash):
+        return fail("Your current password is incorrect.")
+    if user.role == "admin":
+        return fail("Admin accounts cannot be deleted from the profile page.", 403)
+    for reading in session.exec(select(Reading).where(Reading.user_id == user.id)).all():
+        delete_reading_rows(session, reading)
+    for model in (UserAvatar, Entitlement, EmailToken, LoginSession):
+        for row in session.exec(select(model).where(model.user_id == user.id)).all():
+            session.delete(row)
+    user.name = "Deleted user"
+    user.email = f"deleted-{user.id}-{secrets.token_hex(6)}@deleted.invalid"
+    user.password_hash = hash_password(secrets.token_urlsafe(32))
+    user.birth_date, user.avatar_url, user.is_active = None, None, False
+    user.totp_secret, user.totp_enabled = None, False
+    session.add(user)
+    session.commit()
+    audit(session, "account_deleted", user_id=user.id, request=request)
+    request.session.clear()
+    return RedirectResponse("/login?msg=Your%20account%20and%20personal%20data%20were%20deleted.", status_code=303)
 
 
 @app.get("/avatar/{user_id}")
@@ -2072,6 +2196,15 @@ def report_delete(request: Request, reading_id: int, next_page: str = Form("", a
     reading = session.get(Reading, reading_id)
     if not reading or reading.user_id != user.id:
         raise HTTPException(status_code=404)
+    delete_reading_rows(session, reading)
+    session.commit()
+    audit(session, "reading_deleted", detail=f"reading_id={reading_id}", user_id=user.id, request=request)
+    if next_page == "chat":
+        return RedirectResponse("/chat?msg=Prediction%20deleted.#saved-predictions", status_code=303)
+    return RedirectResponse("/reports?msg=Report%20deleted.", status_code=303)
+
+
+def delete_reading_rows(session: Session, reading: Reading) -> None:
     # Remove child rows first (FK order). Orders/payments are kept as transaction records.
     prediction = session.exec(select(ClosenessPrediction).where(ClosenessPrediction.reading_id == reading.id)).first()
     if prediction:
@@ -2088,11 +2221,7 @@ def report_delete(request: Request, reading_id: int, next_page: str = Form("", a
             session.delete(row)
     session.flush()
     session.delete(reading)
-    session.commit()
-    audit(session, "reading_deleted", detail=f"reading_id={reading_id}", user_id=user.id, request=request)
-    if next_page == "chat":
-        return RedirectResponse("/chat?msg=Prediction%20deleted.#saved-predictions", status_code=303)
-    return RedirectResponse("/reports?msg=Report%20deleted.", status_code=303)
+    session.flush()
 
 
 @app.get("/reports/{reading_id}")
@@ -2318,10 +2447,15 @@ def sales_report_csv(start: str = "", end: str = "", status: str = "all",
     out = StringIO()
     writer = csv.writer(out)
     writer.writerow(["order_code", "created_at_wib", "paid_at_wib", "customer", "email", "service", "amount", "status"])
+    def cell(value) -> str:
+        # Nama yang diawali = + - @ dieksekusi Excel sebagai rumus (CSV injection); paksa jadi teks.
+        text = str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
     for order, service, user in sales_rows(session, first, last, status):
         writer.writerow([order.order_code, (order.created_at + WIB).isoformat(sep=" ", timespec="seconds"),
                          (order.paid_at + WIB).isoformat(sep=" ", timespec="seconds") if order.paid_at else "",
-                         user.name, user.email, service.name, order.amount, order.status])
+                         cell(user.name), cell(user.email), cell(service.name), order.amount, order.status])
     filename = f"lumora-sales-{first.isoformat()}-to-{last.isoformat()}.csv"
     return Response(content="﻿" + out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})

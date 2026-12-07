@@ -143,7 +143,8 @@ def revoke_other_sessions(session: Session, user_id: int, keep_token: str | None
 
 
 # Token email sekali pakai
-def issue_email_token(session: Session, user_id: int, purpose: str, email: str) -> str:
+def issue_email_token(session: Session, user_id: int, purpose: str, email: str,
+                      hours: float = EMAIL_TOKEN_HOURS) -> str:
     now = utcnow()
     # Token lama untuk tujuan yang sama langsung tidak berlaku.
     for old in session.exec(select(EmailToken).where(EmailToken.user_id == user_id, EmailToken.purpose == purpose,
@@ -152,17 +153,18 @@ def issue_email_token(session: Session, user_id: int, purpose: str, email: str) 
         session.add(old)
     token = secrets.token_urlsafe(32)
     session.add(EmailToken(user_id=user_id, purpose=purpose, email=email, token_hash=sha256(token),
-                           expires_at=now + timedelta(hours=EMAIL_TOKEN_HOURS)))
+                           expires_at=now + timedelta(hours=hours)))
     session.commit()
     return token
 
 
-def consume_email_token(session: Session, token: str) -> EmailToken | None:
-    """Tandai token terpakai dan kembalikan barisnya; None kalau tidak ada, kedaluwarsa, atau sudah dipakai."""
+def consume_email_token(session: Session, token: str, purposes: set[str]) -> EmailToken | None:
+    """Tandai token terpakai dan kembalikan barisnya; None kalau tidak ada, kedaluwarsa, sudah dipakai,
+    atau dibuat untuk tujuan lain (link reset password tidak bisa dipakai di halaman verifikasi, dst.)."""
     if not token or len(token) > 100:
         return None
     row = session.exec(select(EmailToken).where(EmailToken.token_hash == sha256(token)).with_for_update()).first()
-    if not row or row.used_at or row.expires_at <= utcnow():
+    if not row or row.purpose not in purposes or row.used_at or row.expires_at <= utcnow():
         return None
     row.used_at = utcnow()
     session.add(row)

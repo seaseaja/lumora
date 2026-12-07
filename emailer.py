@@ -44,3 +44,16 @@ def send_verification_email(to: str, name: str, link: str, changing_email: bool 
                  "<p>The link works once and expires in 24 hours. If you did not ask for this, ignore this email.</p>"
                  "<p>Lumora</p>")
     send_email(to, "Confirm your Lumora email", text, html_body)
+
+
+def send_password_reset_email(to: str, name: str, link: str) -> None:
+    text = (f"Hi {name},\n\nSomeone asked to reset the password for your Lumora account. "
+            f"Open this link to choose a new password:\n{link}\n\n"
+            "The link works once and expires in 1 hour. If you did not ask for this, ignore this email; "
+            "your password stays the same.\n\nLumora")
+    html_body = (f"<p>Hi {html.escape(name)},</p><p>Someone asked to reset the password for your Lumora account. "
+                 "Open this link to choose a new password:</p>"
+                 f'<p><a href="{html.escape(link, quote=True)}">{html.escape(link)}</a></p>'
+                 "<p>The link works once and expires in 1 hour. If you did not ask for this, ignore this email; "
+                 "your password stays the same.</p><p>Lumora</p>")
+    send_email(to, "Reset your Lumora password", text, html_body)

@@ -42,9 +42,9 @@ database.engine = create_engine(os.environ["DATABASE_URL"] if "test.db" in os.en
                                 connect_args={"check_same_thread": False})
 engine = database.engine
 create_db_and_tables = database.create_db_and_tables
-from models import (Arcana, Entitlement, Order, Payment, RateLimit, Reading, Service, TarotCard, User,  # noqa: E402
+from models import (Arcana, EmailToken, Entitlement, LoginSession, Order, Payment, RateLimit, Reading, Service, TarotCard, User,  # noqa: E402
                     WebhookEvent, ZodiacSign, utcnow)
-from security import hash_password  # noqa: E402
+from security import hash_password, issue_email_token, verify_password  # noqa: E402
 
 SERVER_KEY = os.environ["MIDTRANS_SERVER_KEY"]
 PASSWORD = "correct horse battery"
@@ -62,6 +62,17 @@ def fake_create_snap(order_code, amount, *args, **kwargs):
 
 def fake_send_verification_email(to, name, link, changing_email=False):
     EMAILS.append((to, link))
+
+
+RESETS = []    # (to, link) for password reset emails
+
+
+def fake_reset_email(to, name, link):
+    RESETS.append((to, link))
+
+
+def token_of(link):
+    return re.search(r"token=([^&]+)", link).group(1)
 
 
 def signed(order_code, status_code, gross_amount, **extra):
@@ -90,7 +101,8 @@ def setUpModule():
         s.commit()
     for patcher in (mock.patch.object(payments, "fetch_status", fake_fetch_status),
                     mock.patch.object(payments, "create_snap", fake_create_snap),
-                    mock.patch.object(main, "send_verification_email", fake_send_verification_email)):
+                    mock.patch.object(main, "send_verification_email", fake_send_verification_email),
+                    mock.patch.object(main, "send_password_reset_email", fake_reset_email)):
         patcher.start()
 
 
@@ -392,6 +404,146 @@ class Payments(Base):
         r = client.post(f"/orders/{oid}/pay", data={"csrf_token": csrf_of(client, "/chat")}, follow_redirects=False)
         self.assertEqual(r.headers["location"], f"/orders/{oid}")
         self.assertEqual(self.order(oid).status, "expired")
+
+
+
+# Akun: reset password, ganti password, hapus akun, export CSV, URL production
+class PasswordReset(Base):
+    def setUp(self):
+        super().setUp()
+        RESETS.clear()
+
+    def request_reset(self, email):
+        client = TestClient(main.app)
+        return client.post("/password/forgot", data={"email": email, "csrf_token": csrf_of(client, "/password/forgot")})
+
+    def reset(self, token, password, confirm=None):
+        client = TestClient(main.app)
+        return client.post("/password/reset", data={"token": token, "password": password,
+                                                    "confirm": confirm if confirm is not None else password,
+                                                    "csrf_token": csrf_of(client, "/password/forgot")},
+                           follow_redirects=False)
+
+    def test_same_answer_for_known_and_unknown_email(self):
+        self.make_user("reset-known@example.com")
+        known = self.request_reset("reset-known@example.com")
+        unknown = self.request_reset("nobody-here@example.com")
+        self.assertEqual(known.status_code, unknown.status_code)
+        self.assertIn(main.RESET_SENT, known.text)
+        self.assertIn(main.RESET_SENT, unknown.text)
+        self.assertEqual([to for to, _ in RESETS], ["reset-known@example.com"])
+
+    def test_reset_changes_password_once_and_logs_out_other_sessions(self):
+        uid = self.make_user("reset-flow@example.com")
+        old_client = self.logged_in("reset-flow@example.com")
+        self.request_reset("reset-flow@example.com")
+        token = token_of(RESETS[-1][1])
+        r = self.reset(token, "brand new password 1")
+        self.assertEqual(r.status_code, 303)
+        with Session(engine) as s:
+            self.assertTrue(verify_password("brand new password 1", s.get(User, uid).password_hash))
+        self.assertEqual(self.reset(token, "another password 2").status_code, 400)  # single use
+        self.assertEqual(old_client.get("/dashboard", follow_redirects=False).status_code, 303)  # session revoked
+        _, r = self.login("reset-flow@example.com", PASSWORD)
+        self.assertNotEqual(r.status_code, 303)
+        _, r = self.login("reset-flow@example.com", "brand new password 1")
+        self.assertEqual(r.status_code, 303)
+
+    def test_expired_and_mismatched_and_wrong_purpose_tokens(self):
+        uid = self.make_user("reset-edge@example.com")
+        with Session(engine) as s:
+            verify_token = issue_email_token(s, uid, "verify", "reset-edge@example.com")
+        self.assertEqual(self.reset(verify_token, "brand new password 1").status_code, 400)
+        self.request_reset("reset-edge@example.com")
+        token = token_of(RESETS[-1][1])
+        self.assertEqual(self.reset(token, "brand new password 1", "different").status_code, 400)
+        with Session(engine) as s:
+            row = s.exec(select(EmailToken).where(EmailToken.user_id == uid, EmailToken.purpose == "reset")).first()
+            row.expires_at = utcnow() - timedelta(minutes=1)
+            s.add(row)
+            s.commit()
+        self.assertEqual(self.reset(token, "brand new password 1").status_code, 400)
+
+    def test_reset_token_cannot_verify_email(self):
+        uid = self.make_user("reset-purpose@example.com", verified=False)
+        with Session(engine) as s:
+            token = issue_email_token(s, uid, "reset", "reset-purpose@example.com", hours=1)
+        client = TestClient(main.app)
+        r = client.post("/verify-email", data={"token": token, "csrf_token": csrf_of(client)}, follow_redirects=False)
+        self.assertEqual(r.status_code, 400)
+
+
+class PasswordChangeAndDeletion(Base):
+    def test_change_password_requires_current_and_revokes_other_devices(self):
+        uid = self.make_user("change-pw@example.com")
+        other = self.logged_in("change-pw@example.com")
+        me = self.logged_in("change-pw@example.com")
+        token = csrf_of(me, "/profile")
+        r = me.post("/profile/password", data={"current_password": "wrong", "new_password": "brand new password 1",
+                                               "confirm": "brand new password 1", "csrf_token": token})
+        self.assertEqual(r.status_code, 400)
+        r = me.post("/profile/password", data={"current_password": PASSWORD, "new_password": "brand new password 1",
+                                               "confirm": "brand new password 1", "csrf_token": token},
+                    follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(me.get("/dashboard", follow_redirects=False).status_code, 200)
+        self.assertEqual(other.get("/dashboard", follow_redirects=False).status_code, 303)
+        with Session(engine) as s:
+            self.assertTrue(verify_password("brand new password 1", s.get(User, uid).password_hash))
+
+    def test_delete_account_removes_personal_data_and_keeps_orders(self):
+        uid = self.make_user("delete-me@example.com")
+        with Session(engine) as s:
+            service = s.exec(select(Service).where(Service.code == "chat")).first()
+            s.add(Order(user_id=uid, service_id=service.id, amount=10000, status="paid", order_code="LMR-DEL-1"))
+            s.add(Reading(user_id=uid, type="chat", title="x", result_json="{}"))
+            s.commit()
+        client = self.logged_in("delete-me@example.com")
+        token = csrf_of(client, "/profile")
+        r = client.post("/profile/delete", data={"current_password": PASSWORD, "confirm_text": "nope", "csrf_token": token})
+        self.assertEqual(r.status_code, 400)
+        r = client.post("/profile/delete", data={"current_password": PASSWORD, "confirm_text": "DELETE",
+                                                 "csrf_token": token}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        with Session(engine) as s:
+            user = s.get(User, uid)
+            self.assertFalse(user.is_active)
+            self.assertNotIn("delete-me", user.email)
+            self.assertIsNone(user.birth_date)
+            self.assertEqual(s.exec(select(Reading).where(Reading.user_id == uid)).all(), [])
+            self.assertEqual(s.exec(select(LoginSession).where(LoginSession.user_id == uid)).all(), [])
+            self.assertEqual(len(s.exec(select(Order).where(Order.user_id == uid)).all()), 1)
+        _, r = self.login("delete-me@example.com")
+        self.assertNotEqual(r.status_code, 303)
+        self.assertEqual(client.get("/dashboard", follow_redirects=False).status_code, 303)
+
+
+class SalesCsv(Base):
+    def test_formula_cells_are_neutralised(self):
+        uid = self.make_user("csv-evil@example.com")
+        with Session(engine) as s:
+            user = s.get(User, uid)
+            user.name = '=HYPERLINK("http://evil.example","x")'
+            admin = User(name="Admin", email="csv-admin@example.com", role="admin",
+                         password_hash=user.password_hash, email_verified_at=utcnow())
+            s.add_all([user, admin])
+            service = s.exec(select(Service).where(Service.code == "chat")).first()
+            s.add(Order(user_id=uid, service_id=service.id, amount=10000, status="paid", order_code="LMR-CSV-1"))
+            s.commit()
+        client = self.logged_in("csv-admin@example.com")
+        body = client.get("/admin/sales.csv").text
+        self.assertIn("'=HYPERLINK", body)
+        self.assertNotIn(',=HYPERLINK', body)
+
+
+class ProductionUrls(unittest.TestCase):
+    def test_links_never_use_host_header_in_production(self):
+        request = mock.Mock(base_url="https://evil.example/")
+        with mock.patch.object(main, "APP_BASE_URL", ""), mock.patch.object(main, "COOKIE_SECURE", True):
+            with self.assertRaises(RuntimeError):
+                main.public_url(request, "/password/reset")
+        with mock.patch.object(main, "APP_BASE_URL", "https://lumora.example"):
+            self.assertEqual(main.public_url(request, "/x"), "https://lumora.example/x")
 
 
 if __name__ == "__main__":
