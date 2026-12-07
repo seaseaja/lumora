@@ -11,3 +11,7 @@ colab/sample_chat_messages.csv
 .env*
 colab/closeness_labels.csv
 colab/closeness_validation_results.csv
+
+# Aset lokal, jangan di-commit / di-deploy
+voice over/
+docs/lumora-erd.jpg
