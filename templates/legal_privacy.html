@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Privacy Policy · Lumora{% endblock %}
+{% block content %}
+<article class="card legal-page">
+  {% include "legal_draft_notice.html" %}
+  <h1>Privacy Policy</h1>
+  <p class="muted">Last updated: [DATE]</p>
+
+  <p>Lumora is operated by <b>[OWNER / BUSINESS NAME]</b>, [ADDRESS], Indonesia ("we"). This policy explains what personal data we process when you use Lumora, why, and what rights you have under Indonesia's Personal Data Protection Law (UU No. 27 Tahun 2022). Questions or requests: <b>[PRIVACY CONTACT EMAIL]</b>.</p>
+
+  <h2>Data we collect</h2>
+  <ul>
+    <li><b>Account data:</b> name, email address, password (stored only as a bcrypt hash), optional date of birth, optional profile picture.</li>
+    <li><b>Security data:</b> IP address, browser user agent, login times, and security events (for example failed logins), used to protect accounts and detect abuse.</li>
+    <li><b>Readings you create:</b> tarot questions and cards, Destiny Matrix and zodiac results, and the reports you save.</li>
+    <li><b>Chat Analysis:</b> the WhatsApp export you upload is read in memory and is <b>not stored</b>. We store only statistics (message counts, reply times, activity charts, keyword counts) and the labels you choose for the two participants, not their real names or the message text.</li>
+    <li><b>Payments:</b> the order, product, amount, status, and the payment method name. Card numbers and banking details are entered on Midtrans and never reach our servers.</li>
+  </ul>
+
+  <h2>Why we use it</h2>
+  <ul>
+    <li>To provide the service you request: create your account, generate readings and reports, and unlock products you paid for (performance of a contract).</li>
+    <li>To keep the service secure: verify email addresses, prevent fraud and brute-force attacks, and investigate incidents (legitimate interest).</li>
+    <li>To keep transaction records as required by accounting and tax obligations (legal obligation).</li>
+    <li>AI features only run with your consent, given with the checkbox on the form each time.</li>
+  </ul>
+  <p>We do not sell your data and we do not use it for advertising.</p>
+
+  <h2>Who processes data for us</h2>
+  <ul>
+    <li><b>Vercel</b> (application hosting) and <b>Neon</b> (database, hosted in the United States, AWS us-east-2).</li>
+    <li><b>Midtrans</b> (payment processing in Indonesia).</li>
+    <li><b>Resend</b> (sending verification and password-reset emails).</li>
+    <li><b>AI provider</b> ([Google Gemini / OpenAI]), only when you tick the AI consent box. For tarot: your question, the cards, and the zodiac sign and numbers derived from your birth date (not the date itself). For Chat Analysis: up to 48 selected message excerpts plus statistics; sender names are replaced by your labels, but names written inside messages may remain.</li>
+  </ul>
+  <p>Some of these providers store data outside Indonesia. We use providers that apply security measures at least equivalent to those required under UU PDP.</p>
+
+  <h2>Other people's data in chat exports</h2>
+  <p>A chat export contains messages from another person. Only upload a conversation you are part of and have a legitimate reason to analyze, and do not upload exports you are not allowed to share. You confirm this with the consent box before every upload.</p>
+
+  <h2>How long we keep it</h2>
+  <ul>
+    <li>Account data and saved readings: until you delete them or delete your account.</li>
+    <li>Security logs: up to [12] months.</li>
+    <li>Orders and payment records: [10] years for accounting and tax purposes. After account deletion they are kept without your name or email.</li>
+  </ul>
+
+  <h2>Your rights</h2>
+  <p>You can access and correct your data on the Profile page, delete individual reports on My Readings, and delete your whole account on the Profile page. You can withdraw AI consent at any time by not ticking the box. For other requests (a copy of your data, objection, or complaints) email <b>[PRIVACY CONTACT EMAIL]</b>. We answer within the time limits set by UU PDP.</p>
+
+  <h2>Security</h2>
+  <p>Passwords are hashed, connections use HTTPS, sessions can be revoked, and admin access requires two-factor authentication. If a breach affects your personal data, we will notify you and the authorities as required by law.</p>
+
+  <h2>Children</h2>
+  <p>Lumora is not intended for children under [18]. Do not create an account if you are younger.</p>
+
+  <h2>Changes</h2>
+  <p>We will post changes on this page and update the date above. For significant changes we will notify you by email.</p>
+</article>
+{% endblock %}

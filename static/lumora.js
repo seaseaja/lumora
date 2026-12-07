@@ -207,3 +207,21 @@
     counters.forEach((el) => io.observe(el));
   }
 })();
+
+// Replaces inline onsubmit/onclick handlers so the CSP can forbid inline script.
+document.addEventListener('submit', (event) => {
+  const form = event.target.closest('form[data-confirm]');
+  if (form && !window.confirm(form.dataset.confirm)) event.preventDefault();
+});
+document.addEventListener('click', (event) => {
+  if (event.target.closest('[data-print]')) window.print();
+});
+
+// Tell the user about oversized uploads before the request is rejected by the host.
+document.addEventListener('change', (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.type !== 'file' || !input.dataset.maxBytes) return;
+  const tooBig = Array.from(input.files || []).some((file) => file.size > Number(input.dataset.maxBytes));
+  input.setCustomValidity(tooBig ? input.dataset.maxMessage : '');
+  if (tooBig) input.reportValidity();
+});

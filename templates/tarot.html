@@ -6,7 +6,7 @@
   <p class="eyebrow">A READING MADE FOR YOUR QUESTION</p>
   {% if reading %}
   <section class="tarot-question-banner">
-    <div><span class="tarot-step">YOUR QUESTION</span><h1>{{ reading.question }}</h1><p>{{ reading.spread.name }} <span aria-hidden="true">·</span> {{ reading.reader.name }}</p></div>
+    <div><span class="tarot-step">YOUR QUESTION</span><h1>{{ reading.question }}</h1><p>{{ reading.spread.name }} <span aria-hidden="true">·</span> {{ reading.reader.name }}</p>{% if reading.profile.sun_sign %}<p class="muted small mb-0">Personalised for a {{ reading.profile.sun_sign }} · Life Path {{ reading.profile.life_path }} · Personal Year {{ reading.profile.personal_year }}</p>{% endif %}</div>
     <a class="tarot-new-link" href="/tarot">New reading <span aria-hidden="true">↗</span></a>
   </section>
   <section class="card tarot-result" data-reading-id="{{ reading.id }}" data-unlocked="{{ 'true' if reading.unlocked else 'false' }}">
@@ -41,7 +41,7 @@
     </div>
     {% if reading.ai_limit_reached %}<div class="alert info-note">Today's AI preview limit has been reached for your account, so this preview uses the card's master meaning.</div>{% endif %}
     {% if not reading.unlocked %}
-    <div class="unlock-row"><div><b>Continue your reading</b><p class="muted small">Reveal the complete spread and receive a connected interpretation. Rp10,000 / session.</p></div>
+    <div class="unlock-row"><div><b>Continue your reading</b><p class="muted small">Reveal the complete spread and receive an interpretation tailored to your birth profile and question. Rp{{ '{:,}'.format(tarot_price) }} per reading.</p></div>
       <form method="post" action="/tarot/{{ reading.id }}/unlock"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn" type="submit">Continue to checkout</button></form>
     </div>
     {% endif %}
@@ -62,6 +62,9 @@
         <button type="button" class="suggestion-chip" data-question="What might I need to see more clearly today?">Daily clarity</button>
         <button type="button" class="suggestion-chip" data-question="What should I consider before making this choice?">A decision</button>
       </div>
+      <label for="birth_date">Your date of birth</label>
+      <input class="form-control" type="date" id="birth_date" name="birth_date" required value="{{ user.birth_date.isoformat() if user.birth_date else '' }}">
+      <p class="muted small">Your sun sign, life path number, and personal year are worked out from this date and woven into the full reading.</p>
       <div class="reader-picker"><div><label class="form-label">Choose your reader’s voice</label><p class="muted small">Same cards, a different way of looking at them.</p></div><div class="reader-options">
         <label class="reader-option"><input type="radio" name="reader" value="intuitive" checked><span><b>The Intuitive</b><small>Imagery-rich and thoughtful</small></span></label>
         <label class="reader-option"><input type="radio" name="reader" value="grounded"><span><b>The Grounded Guide</b><small>Clear and practical</small></span></label>
@@ -71,17 +74,17 @@
         <label class="reader-option"><input type="radio" name="reader" value="wise"><span><b>The Old Soul</b><small>Patient and reflective</small></span></label>
         <label class="reader-option"><input type="radio" name="reader" value="curious"><span><b>The Curious Mind</b><small>Explores a few perspectives</small></span></label>
       </div></div>
-      {% if ai_enabled %}<label class="ai-consent"><input type="checkbox" name="consent_ai" value="yes" required><span>I agree to send my question and selected cards to the AI provider to create this reading. The app owner’s AI account may be charged for API use; the API key stays private on the server.</span></label>
+      {% if ai_enabled %}<label class="ai-consent"><input type="checkbox" name="consent_ai" value="yes" required><span>I agree to send my question, selected cards, and the sign and numbers derived from my birth date (not the date itself) to the AI provider to create this reading. The app owner’s AI account may be charged for API use; the API key stays private on the server.</span></label>
       {% else %}<div class="alert info-note">AI is not connected yet. Add <code>OPENAI_API_KEY</code> to your local <code>.env</code> for AI-guided card readings. You can still draw cards and see their master meanings.</div>{% endif %}
       <button class="btn tarot-submit" type="submit"><span class="submit-label">Draw my cards</span><span aria-hidden="true">→</span></button>
       <div class="shuffle-stage" aria-hidden="true"><span class="shuffle-card">✦</span><span class="shuffle-card">✦</span><span class="shuffle-card">✦</span></div>
-      <p class="tarot-price-note">See your first card for free. Unlock all three cards and the complete reading for Rp10,000 per session.</p>
+      <p class="tarot-price-note">See your first card for free. Unlock all three cards and the complete personalised reading for Rp{{ '{:,}'.format(tarot_price) }} per reading.</p>
     </form>
   </div>
   <p class="tarot-disclaimer">Tarot is a reflection tool, not a source of certainty. Keep your own judgment at the center.</p>
   {% endif %}
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const question = document.getElementById('question');
   const count = document.getElementById('question-count');
