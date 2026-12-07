@@ -5,7 +5,10 @@ from dotenv import load_dotenv
 from sqlmodel import Session, SQLModel, create_engine
 
 # Baca .env dari folder file ini, jadi tetap jalan walau dijalankan dari folder lain.
-load_dotenv(Path(__file__).resolve().parent / ".env")
+# LUMORA_ENV_FILE=.env.development memakai database dev (mis. branch Neon) tanpa menyentuh production.
+# Variabel yang sudah ada di environment tidak ditimpa.
+ENV_FILE = Path(__file__).resolve().parent / os.getenv("LUMORA_ENV_FILE", ".env")
+load_dotenv(ENV_FILE)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
@@ -18,7 +21,8 @@ if DATABASE_URL.startswith("postgres://"):
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgresql://"):]
 
-engine = create_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
+engine = create_engine(DATABASE_URL, echo=False, pool_pre_ping=True,
+                       **({"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {}))
 
 
 def create_db_and_tables():

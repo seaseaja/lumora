@@ -1,37 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Checkout · Lumora{% endblock %}
 {% block content %}
-<p class="eyebrow">SIMULASI PEMBAYARAN</p>
+<p class="eyebrow">{% if simulator %}SIMULASI PEMBAYARAN (LOKAL){% else %}PEMBAYARAN{% endif %}</p>
 <h1>Checkout</h1>
 <section class="card checkout-card payment-demo">
   <h2>{{ service.name }}</h2>
-  <p>Order <b>{{ order.order_code }}</b></p>
+  <p>Order <b>{{ order.order_code }}</b> · Status <b>{{ status_label.get(order.status, order.status) }}</b></p>
   <div class="price">IDR {{ '{:,}'.format(order.amount) }}</div>
   {% if order.status == 'paid' %}
-    <div class="alert ok">Pembayaran simulasi berhasil. Order ini sudah dibayar.</div>
+    <div class="alert ok">Pembayaran berhasil{% if order.paid_at %} pada {{ order.paid_at.strftime('%d %b %Y %H:%M') }} UTC{% endif %}.</div>
+    {% if product_url %}<a class="btn" href="{{ product_url }}">Buka layanan</a>{% endif %}
   {% elif order.status == 'pending' %}
     <div class="payment-expiry"><span>Waktu pembayaran tersisa</span><strong id="payment-countdown" data-seconds="{{ remaining_seconds }}">{{ '%02d:%02d' % (remaining_seconds // 60, remaining_seconds % 60) }}</strong></div>
+    {% if simulator %}
     <div class="demo-code-wrap">
       <div class="demo-barcode" role="img" aria-label="Barcode demo untuk order {{ order.order_code }}">
         {% for bar in barcode_bars %}<span class="{% if bar.black %}barcode-black{% else %}barcode-white{% endif %}" style="flex-grow:{{ bar.width }}"></span>{% endfor %}
       </div>
       <b>DEMO · BUKAN KODE PEMBAYARAN</b>
-      <small>Barcode visual ini berubah untuk setiap order dan tidak dapat dipindai untuk membayar.</small>
     </div>
-    <p class="muted">Ini hanya simulasi lokal. Tidak ada uang yang ditagihkan; tombol berikut menandai order sebagai dibayar untuk keperluan demo.</p>
-    <form method="post" action="/orders/{{ order.id }}/sandbox-pay" id="sandbox-payment-form"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn" id="sandbox-pay-button">Simulasikan pembayaran berhasil</button></form>
-    <script>
+    <p class="muted">Simulasi lokal (PAYMENT_SANDBOX_SIMULATOR=true). Tidak aktif di production.</p>
+    <form method="post" action="/orders/{{ order.id }}/sandbox-pay"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn pay-button">Simulasikan pembayaran berhasil</button></form>
+    {% else %}
+    <p class="muted">Kamu akan diarahkan ke halaman pembayaran Midtrans (QRIS, virtual account, e-wallet). Lumora tidak pernah menerima atau menyimpan data kartu.</p>
+    <form method="post" action="/orders/{{ order.id }}/pay"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn pay-button">Bayar sekarang</button></form>
+    <form method="post" action="/orders/{{ order.id }}/check" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn btn-secondary">Saya sudah bayar, cek status</button></form>
+    {% endif %}
+    <script nonce="{{ csp_nonce }}">
       (() => {
         const timer = document.getElementById('payment-countdown');
-        const button = document.getElementById('sandbox-pay-button');
         let remaining = Number(timer.dataset.seconds || 0);
         const update = () => {
           const minutes = Math.floor(remaining / 60);
           const seconds = remaining % 60;
           timer.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
           if (remaining <= 0) {
-            button.disabled = true;
-            button.textContent = 'Waktu pembayaran habis';
+            document.querySelectorAll('.pay-button').forEach((button) => { button.disabled = true; });
             window.location.reload();
             return;
           }
@@ -42,7 +46,9 @@
       })();
     </script>
   {% elif order.status == 'expired' %}
-    <div class="alert">Waktu pembayaran habis. Buat order baru untuk memulai simulasi lagi.</div>
+    <div class="alert">Waktu pembayaran habis. Buat order baru dari halaman layanan.</div>
+  {% elif order.status == 'failed' %}
+    <div class="alert">Pembayaran gagal atau dibatalkan. Tidak ada akses yang dibuka. Kamu bisa membuat order baru.</div>
   {% else %}
     <p>Status: {{ order.status }}</p>
   {% endif %}
