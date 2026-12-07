@@ -9,7 +9,7 @@
 <section class="card compact-form chat-upload-form">
   <h2>Unlock Chat Analysis</h2>
   <p>One payment of <b>IDR {{ '{:,}'.format(chat_price) }}</b> unlocks every Chat Analysis feature on your account: closeness level, Random Forest prediction, communication patterns, charts, and the optional AI narrative. You don't pay again for later uploads.</p>
-  <form method="post" action="/chat/unlock"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn">Unlock for IDR {{ '{:,}'.format(chat_price) }}</button></form>
+  {% if payments_open %}<form method="post" action="/chat/unlock"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn">Unlock for IDR {{ '{:,}'.format(chat_price) }}</button></form>{% else %}<p class="alert err">Payments are not open yet. Please check back soon.</p>{% endif %}
 </section>
 {% else %}
 <form class="card compact-form chat-upload-form" method="post" action="/chat/analyze" enctype="multipart/form-data">

@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from io import BytesIO
@@ -112,6 +113,7 @@ def on_startup():
 # Helper
 def render(request: Request, name: str, status_code: int = 200, **ctx):
     ctx["csrf"] = csrf_token(request)
+    ctx["payments_open"] = payments_open()
     ctx["csp_nonce"] = getattr(request.state, "csp_nonce", "")
     ctx.setdefault("user", None)
     ctx.setdefault("now_year", date.today().year)
@@ -120,6 +122,23 @@ def render(request: Request, name: str, status_code: int = 200, **ctx):
 
 class NeedLogin(Exception):
     pass
+
+
+def payments_open() -> bool:
+    """Ada gateway yang bisa dipakai: Midtrans (server key terisi) atau simulator lokal."""
+    return payments.configured() or SANDBOX_SIMULATOR
+
+
+class OrderNotPossible(Exception):
+    """Order tidak bisa dibuat (pembayaran belum dibuka, terlalu banyak order). Kembali ke halaman produk."""
+    def __init__(self, back: str, message: str):
+        self.back, self.message = back, message
+
+
+@app.exception_handler(OrderNotPossible)
+def order_not_possible(request: Request, exc: OrderNotPossible):
+    sep = "&" if "?" in exc.back else "?"
+    return RedirectResponse(f"{exc.back}{sep}msg={urllib.parse.quote(exc.message)}", status_code=303)
 
 
 @app.exception_handler(NeedLogin)
@@ -1234,7 +1253,7 @@ def tarot_unlock(request: Request, reading_id: int, user=Depends(require_user), 
                 return RedirectResponse(f"/tarot?reading={reading.id}", status_code=303)
             if existing.status == "pending":
                 return RedirectResponse(f"/orders/{existing.id}", status_code=303)
-    order = create_order(session, user, "tarot", reading.id)
+    order = create_order(session, user, "tarot", reading.id, back=f"/tarot?reading={reading.id}")
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
@@ -1580,7 +1599,8 @@ def matrix_unlock(request: Request, reading_id: int, user=Depends(require_user),
                 return RedirectResponse(f"/matrix?reading_id={reading.id}", status_code=303)
             if existing.status == "pending":
                 return RedirectResponse(f"/orders/{existing.id}", status_code=303)
-    return RedirectResponse(f"/orders/{create_order(session, user, 'matrix', reading.id).id}", status_code=303)
+    order = create_order(session, user, "matrix", reading.id, back=f"/matrix?reading_id={reading.id}")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
 @app.get("/zodiac")
@@ -1624,9 +1644,12 @@ PRODUCT_LABEL = {"chat": "Chat Analysis", "tarot": "Personalized Tarot", "matrix
 STATUS_LABEL = {"pending": "Pending", "paid": "Success", "failed": "Failed", "expired": "Expired", "cancelled": "Cancelled"}
 
 
-def create_order(session: Session, user: User, service_code: str, reading_id: int | None = None):
+def create_order(session: Session, user: User, service_code: str, reading_id: int | None = None, back: str = "/dashboard"):
+    if not payments_open():
+        # Belum ada server key Midtrans: jangan buat order yang pasti gagal dibayar.
+        raise OrderNotPossible(back, "Payments are not open yet. Your reading is saved; please check back soon.")
     if rate_limited(session, f"order:user:{user.id}", 10, 3600):
-        raise HTTPException(status_code=429, detail="Terlalu banyak order. Coba lagi dalam satu jam.")
+        raise OrderNotPossible(back, "Too many orders in the last hour. Please try again later.")
     service = session.exec(select(Service).where(Service.code == service_code, Service.is_active == True)).first()  # noqa: E712
     if not service or service.price <= 0:
         raise HTTPException(status_code=503, detail="Layanan belum tersedia")
@@ -1636,8 +1659,6 @@ def create_order(session: Session, user: User, service_code: str, reading_id: in
         if not reading or reading.user_id != user.id:
             raise HTTPException(status_code=404)
     gateway = "midtrans" if payments.configured() else "sandbox"
-    if gateway == "sandbox" and not SANDBOX_SIMULATOR:
-        raise HTTPException(status_code=503, detail="Pembayaran belum dikonfigurasi")
     order = Order(user_id=user.id, service_id=service.id, amount=service.price,
                   order_code=f"ORD-{uuid.uuid4().hex[:12].upper()}", expires_at=utcnow() + timedelta(minutes=ORDER_MINUTES))
     session.add(order); session.flush()
@@ -2139,7 +2160,7 @@ def chat_unlock(request: Request, user=Depends(require_user), session: Session =
         expire_if_due(session, pending)
         if pending.status == "pending":
             return RedirectResponse(f"/orders/{pending.id}", status_code=303)
-    order = create_order(session, user, "chat")
+    order = create_order(session, user, "chat", back="/chat")
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 

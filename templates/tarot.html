@@ -42,7 +42,7 @@
     {% if reading.ai_limit_reached %}<div class="alert info-note">Today's AI preview limit has been reached for your account, so this preview uses the card's master meaning.</div>{% endif %}
     {% if not reading.unlocked %}
     <div class="unlock-row"><div><b>Continue your reading</b><p class="muted small">Reveal the complete spread and receive an interpretation tailored to your birth profile and question. Rp{{ '{:,}'.format(tarot_price) }} per reading.</p></div>
-      <form method="post" action="/tarot/{{ reading.id }}/unlock"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn" type="submit">Continue to checkout</button></form>
+      {% if payments_open %}<form method="post" action="/tarot/{{ reading.id }}/unlock"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn" type="submit">Continue to checkout</button></form>{% else %}<p class="alert err">Payments are not open yet. Please check back soon.</p>{% endif %}
     </div>
     {% endif %}
   </section>

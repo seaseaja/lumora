@@ -723,3 +723,45 @@ class HardeningExtras(Base):
         r = client.post("/chat/analyze", data={"consent": "yes", "csrf_token": csrf_of(client, "/chat")},
                         files={"chat_file": ("chat.txt", b"x" * (main.CHAT_UPLOAD_MAX + 1), "text/plain")})
         self.assertEqual(r.status_code, 413)
+
+
+class PaymentsClosedAndSmtp(Base):
+    def test_without_midtrans_key_no_order_and_friendly_message(self):
+        uid = self.make_user("closed-shop@example.com")
+        client = self.logged_in("closed-shop@example.com")
+        with mock.patch.object(payments, "configured", return_value=False), \
+                mock.patch.object(main, "SANDBOX_SIMULATOR", False):
+            page = client.get("/chat").text
+            self.assertIn("Payments are not open yet", page)
+            self.assertNotIn('action="/chat/unlock"', page)
+            r = client.post("/chat/unlock", data={"csrf_token": csrf_of(client, "/chat")}, follow_redirects=False)
+            self.assertEqual(r.status_code, 303)
+            self.assertTrue(r.headers["location"].startswith("/chat?msg="))
+        with Session(engine) as s:
+            self.assertEqual(s.exec(select(Order).where(Order.user_id == uid)).all(), [])
+
+    def test_gmail_smtp_is_used_without_resend(self):
+        import emailer
+        sent = []
+
+        class FakeSMTP:
+            def __init__(self, host, port, context=None, timeout=None):
+                sent.append(("connect", host, port))
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+            def login(self, user, password):
+                sent.append(("login", user, password))
+            def send_message(self, msg):
+                sent.append(("send", msg["From"], msg["To"], msg["Subject"]))
+
+        env = {"RESEND_API_KEY": "", "EMAIL_FROM": "", "SMTP_USER": "lumora.app@gmail.com",
+               "SMTP_PASSWORD": "abcd efgh ijkl mnop", "SMTP_HOST": "", "SMTP_PORT": ""}
+        with mock.patch.dict(os.environ, env), mock.patch("smtplib.SMTP_SSL", FakeSMTP):
+            self.assertTrue(emailer.email_configured())
+            emailer.send_email("someone@example.com", "Hi", "text", "<p>text</p>")
+        self.assertEqual(sent[0], ("connect", "smtp.gmail.com", 465))
+        self.assertEqual(sent[1], ("login", "lumora.app@gmail.com", "abcdefghijklmnop"))
+        self.assertIn("lumora.app@gmail.com", sent[2][1])
+        self.assertEqual(sent[2][2], "someone@example.com")
