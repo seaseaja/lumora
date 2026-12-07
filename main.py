@@ -185,6 +185,21 @@ def contact_page(request: Request, user=Depends(get_user)):
     return render(request, "contact.html", user=user, team=team, public_page=True)
 
 
+@app.get("/terms")
+def terms_page(request: Request, user=Depends(get_user)):
+    return render(request, "legal_terms.html", user=user, public_page=True)
+
+
+@app.get("/privacy")
+def privacy_page(request: Request, user=Depends(get_user)):
+    return render(request, "legal_privacy.html", user=user, public_page=True)
+
+
+@app.get("/refund")
+def refund_page(request: Request, user=Depends(get_user)):
+    return render(request, "legal_refund.html", user=user, public_page=True)
+
+
 def public_url(request: Request, path: str) -> str:
     # APP_BASE_URL dipakai di production supaya link email/Midtrans tidak bergantung pada header Host
     # (header Host bisa diisi penyerang, lalu link reset password mengarah ke domain penyerang).

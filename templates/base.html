@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="/static/style.css?v=20261121-kua-detail">
 <link rel="stylesheet" href="/static/motion.css?v=20261121-calm">
 <style>@view-transition{navigation:auto}</style>
-<link rel="stylesheet" href="/static/lumora.css?v=20261129-home">
+<link rel="stylesheet" href="/static/lumora.css?v=20261207-legal">
 </head>
 <body>
 {% if user %}
@@ -76,6 +76,7 @@
   <div class="site-footer-inner">
     <p class="site-footer-brand"><b>Lumora</b> <span>· A little clarity, your way.</span></p>
     {% if user %}<nav class="site-footer-links" aria-label="Footer"><a href="/dashboard">Dashboard</a><a href="/reports">My Readings</a><a href="/about">About Lumora</a></nav>{% endif %}
+    <nav class="site-footer-links" aria-label="Legal"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Refunds</a><a href="/contact">Contact</a></nav>
     <p class="site-footer-note">For reflection and entertainment only, not professional advice. &copy; {{ now_year }} Lumora</p>
   </div>
 </footer>

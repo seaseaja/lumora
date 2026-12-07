@@ -647,3 +647,13 @@ class TwoFactor(Base):
         r = client.post("/profile/2fa/disable", data={"current_password": PASSWORD, "code": "123456",
                                                        "csrf_token": csrf_of(client, "/profile/2fa")})
         self.assertEqual(r.status_code, 403)
+
+
+class LegalPages(Base):
+    def test_public_and_linked(self):
+        client = TestClient(main.app)
+        for path in ("/terms", "/privacy", "/refund"):
+            r = client.get(path)
+            self.assertEqual(r.status_code, 200, path)
+        self.assertIn('href="/privacy"', client.get("/register").text)
+        self.assertIn('href="/refund"', client.get("/login").text)
