@@ -1,5 +1,27 @@
 # Lumora
 
+![CI](https://github.com/seaseaja/lumora/actions/workflows/ci.yml/badge.svg)
+
+**Live:** https://lumora-mu-ruddy.vercel.app
+
+> A FastAPI web app for tarot readings, Destiny Matrix, zodiac/Chinese zodiac, and WhatsApp
+> chat analysis — with paid products, email verification and an admin back-office.
+
+**Highlights**
+
+- **Chat analysis with ML** — upload a WhatsApp export; a rule-based closeness score (six weighted
+  features, monthly trend) is shown next to a scikit-learn Random Forest prediction trained on labelled
+  chats. Message text is processed in memory only; just the numbers are stored.
+- **Payments** — Midtrans Snap checkout with signed webhook verification and per-product entitlements
+- **Auth & security** — bcrypt, email verification (Resend), CSRF tokens, login rate limiting,
+  mandatory TOTP 2FA for admins, encrypted secrets, security alert logging; before/after security audits in `docs/`
+- **Quality** — 78 unit/security tests (payments, webhooks, auth) and a CI pipeline with `pip-audit`
+- Deployed on Vercel with Neon PostgreSQL
+
+**Tech:** Python · FastAPI · SQLModel · PostgreSQL (Neon) · Jinja2 · scikit-learn · Midtrans · Resend · Vercel
+
+---
+
 Aplikasi web FastAPI untuk tarot, Destiny Matrix, Zodiac/Shio, analisis ekspor WhatsApp, order, dan laporan. Database memakai PostgreSQL melalui SQLModel; Neon bisa dipakai sebagai PostgreSQL ter-host.
 
 ## Status database
